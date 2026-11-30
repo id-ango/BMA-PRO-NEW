@@ -1,0 +1,141 @@
+@page "/ModuleBeli/PerencanaanPo"
+@attribute [Authorize(Roles = "Admin, Finance")]
+@using Microsoft.AspNetCore.Authorization
+@using Accounting.Services
+@using Accounting.Services.View
+@inject PurchasePlanningService PlanningService
+
+<PageTitle>Perencanaan PO</PageTitle>
+
+<div class="container-fluid py-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div><h2>Perencanaan Purchase Order</h2><p class="text-muted mb-0">Analisa penjualan, persediaan, dan prioritas pembelian untuk lead time 2 bulan.</p></div>
+        <button class="btn btn-primary" @onclick="LoadAsync" disabled="@loading">
+            @if (loading) { <span class="spinner-border spinner-border-sm me-1" role="status"></span> }
+            @(loading ? "Memproses..." : "Muat Analisa")
+        </button>
+    </div>
+    @if (loading) { <div class="alert alert-info" role="status">Memuat transaksi dan menghitung rekomendasi. Proses dapat memerlukan waktu; jangan tutup halaman.</div> }
+    @if (!string.IsNullOrEmpty(error)) { <div class="alert alert-danger">@error</div> }
+    @if (!string.IsNullOrEmpty(completion)) { <div class="alert alert-success" role="status">@completion</div> }
+    @if (report != null)
+    {
+        <div class="alert alert-secondary">
+            Posisi stok dan SO/PO aktif adalah posisi saat ini per @report.AsOfDate.ToString("dd MMM yyyy"), termasuk dokumen aktif bertanggal mendatang. Sisa pesanan adalah qty order dikurangi qty yang sudah dipenuhi pada setiap baris. Penjualan bersih = invoice 94 dikurangi retur 95; omzet item dialokasikan dari nilai header berdasarkan nilai detail. Profit adalah estimasi omzet teralokokasi dikurangi cost transaksi. Dokumen tanpa dasar alokasi: @report.UnallocatedSalesDocuments.
+            Coverage risiko tidak tersedia jika forecast dan SO sama-sama nol. Tanggal penjualan yang tidak tersedia tidak otomatis dinyatakan dead stock dan perlu diperiksa sebelum pembelian. Perhitungan belum membandingkan jadwal kebutuhan SO dengan tanggal kedatangan PO; PO outstanding belum menjamin barang tiba tepat waktu. Item SO/PO aktif yang tidak ditemukan di master: @report.UnmatchedOpenOrderItemCount.
+        </div>
+        <section class="card shadow-sm mb-3"><div class="card-body">
+            <h3>Executive Summary</h3>
+            <p>Penjualan bersih seluruh perusahaan bulan berjalan sebesar @N(report.SalesPeriods[0].Current), dibanding @N(report.SalesPeriods[0].Previous) pada periode setara bulan lalu (@Change(report.SalesPeriods[0])). YTD sebesar @N(report.SalesPeriods[2].Current).</p>
+            <p>Nilai persediaan tercatat @N(report.Rows.Sum(x => x.InventoryValue)); @report.Rows.Count(x => x.RiskLevel == "Critical") item Critical dan @report.Rows.Count(x => x.RiskLevel == "High") item High. Sebanyak @report.Rows.Count(x => x.IsOverstock) item memiliki coverage setelah SO lebih dari 12 bulan; @report.Rows.Count(x => x.IsDeadStock) item tidak terjual lebih dari 180 hari.</p>
+            <p>Sebanyak @report.Rows.Count(x => x.OutstandingSo > 0) item memiliki SO outstanding; @report.Rows.Count(x => x.SoShortage > 0) item masih kurang jika seluruh PO aktif tiba. Prioritas berikutnya adalah memvalidasi @report.Recommended.Count() usulan item terhadap jadwal SO, tanggal kedatangan PO, MOQ, dan kemampuan pembayaran. Item nonaktif, slow moving, dead stock, overstock, serta item tanpa tanggal penjualan dikecualikan dari usulan otomatis dan perlu ditinjau manual jika ada SO.</p>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Sales Performance — Seluruh Perusahaan</h3>
+            <p>Perbandingan bulan menggunakan tanggal setara agar periode berjalan tidak dibandingkan dengan satu bulan penuh. Persentase tidak ditampilkan jika nilai pembanding tidak positif.</p>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Periode</th><th>Sekarang</th><th>Pembanding</th><th>Perubahan</th></tr></thead><tbody>
+                @foreach (var p in report.SalesPeriods) { <tr><td>@p.Label</td><td>@N(p.Current)</td><td>@N(p.Previous)</td><td>@Change(p)</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Top 10 Products by Quantity</h3>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>#</th><th>Item Code</th><th>Item Name</th><th>Qty bulan ini</th><th>Qty YTD</th><th>Stock</th><th>Insight</th></tr></thead><tbody>
+                @{ var qtyRank = 0; }
+                @foreach (var row in report.Rows.Where(x => x.SalesThisMonth > 0).OrderByDescending(x => x.SalesThisMonth).Take(10)) { <tr><td>@(++qtyRank)</td><td>@row.ItemCode</td><td>@row.ItemName</td><td>@N(row.SalesThisMonth)</td><td>@N(row.SalesYtd)</td><td>@N(row.CurrentStock)</td><td>@Insight(row)</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Top 10 Products by Revenue</h3>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>#</th><th>Item Code</th><th>Item Name</th><th>Omzet bulan ini</th><th>Omzet YTD</th><th>Insight</th></tr></thead><tbody>
+                @{ var revenueRank = 0; }
+                @foreach (var row in report.Rows.Where(x => x.RevenueThisMonth > 0).OrderByDescending(x => x.RevenueThisMonth).Take(10)) { <tr><td>@(++revenueRank)</td><td>@row.ItemCode</td><td>@row.ItemName</td><td>@N(row.RevenueThisMonth)</td><td>@N(row.RevenueYtd)</td><td>@Insight(row)</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Stock Out Risk</h3><p>Coverage risiko = (stok + PO outstanding) / (kebutuhan terbesar antara forecast dan SO ÷ lead time). Coverage historis menggunakan rata-rata penjualan tanpa penyesuaian SO. Periksa jadwal dan percepat pasokan untuk item Critical dan High.</p>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Item Code</th><th>Item Name</th><th>Rata-rata/bulan</th><th>Stock</th><th>SO outstanding</th><th>PO outstanding</th><th>Coverage historis</th><th>Coverage risiko</th><th>Risk</th><th>Tindakan</th></tr></thead><tbody>
+                @foreach (var row in report.Rows.Where(x => x.RiskLevel == "Critical" || x.RiskLevel == "High").OrderBy(x => x.StockCoverage)) { <tr><td>@row.ItemCode</td><td>@row.ItemName</td><td>@N(row.AverageMonthlySales)</td><td>@N(row.CurrentStock)</td><td>@N(row.OutstandingSo)</td><td>@N(row.OutstandingPo)</td><td>@CoverageValue(row.GrossStockCoverage)</td><td>@Coverage(row)</td><td>@row.RiskLevel</td><td>@(row.IsEligible ? "Validasi dan masukkan usulan PO" : $"Tinjau manual: {row.ExclusionReason}")</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>SO Outstanding vs Stock dan PO</h3><p>Kekurangan SO = maksimum 0 atau SO outstanding dikurangi stok dan PO outstanding. Ini belum mempertimbangkan kapan PO tiba. Item dengan kekurangan SO yang dikecualikan dari pembelian otomatis harus diperiksa manual, termasuk item tanpa histori penjualan.</p>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Item Code</th><th>Item Name</th><th>SO outstanding</th><th>Stock</th><th>PO outstanding</th><th>Kekurangan SO</th><th>Rekomendasi termasuk forecast</th><th>Tindakan</th></tr></thead><tbody>
+                @foreach (var row in report.Rows.Where(x => x.OutstandingSo > 0).OrderByDescending(x => x.SoShortage).ThenBy(x => x.ItemCode)) { <tr><td>@row.ItemCode</td><td>@row.ItemName</td><td>@N(row.OutstandingSo)</td><td>@N(row.CurrentStock)</td><td>@N(row.OutstandingPo)</td><td>@N(row.SoShortage)</td><td>@N(row.RecommendedPo)</td><td>@(row.SoShortage > 0 && !row.IsEligible ? $"Tinjau manual: {row.ExclusionReason}" : row.SoShortage > 0 ? "Validasi dan masukkan usulan PO" : "Periksa jadwal dan alokasi")</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Overstock Analysis</h3><p>Tunda pembelian dan evaluasi pengalihan stok atau penjualan. Coverage setelah SO = (stok + PO outstanding − SO outstanding) / rata-rata penjualan.</p>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Item Code</th><th>Item Name</th><th>Stock</th><th>Nilai persediaan</th><th>Coverage bulan</th></tr></thead><tbody>
+                @foreach (var row in report.Rows.Where(x => x.IsOverstock).OrderByDescending(x => x.CoverageAfterSo)) { <tr><td>@row.ItemCode</td><td>@row.ItemName</td><td>@N(row.CurrentStock)</td><td>@N(row.InventoryValue)</td><td>@CoverageValue(row.CoverageAfterSo)</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Slow Moving &amp; Dead Stock</h3><p>Review promosi, transfer, atau penghentian pembelian. Kelompok A adalah 91–180 hari; kelompok B lebih dari 180 hari. Item tanpa tanggal penjualan ditampilkan terpisah.</p>
+            @foreach (var group in AgingGroups())
+            {
+                <h4>@group.Label</h4>
+                <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Item Code</th><th>Item Name</th><th>Penjualan terakhir</th><th>Stock</th><th>Nilai persediaan</th></tr></thead><tbody>
+                    @foreach (var row in group.Rows.OrderByDescending(x => x.InventoryValue)) { <tr><td>@row.ItemCode</td><td>@row.ItemName</td><td>@(row.LastSaleDate?.ToString("dd MMM yyyy") ?? "Tidak tersedia")</td><td>@N(row.CurrentStock)</td><td>@N(row.InventoryValue)</td></tr> }
+                </tbody></table></div>
+            }
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Forecast Purchase</h3><p>Forecast = penjualan bersih 12 bulan / 12 × 2; kebutuhan = nilai terbesar antara forecast dan seluruh SO outstanding; saran = maksimum 0 atau kebutuhan − stok − seluruh PO outstanding. Cara ini menghindari penjumlahan permintaan yang mungkin sama, tetapi dapat kurang jika SO benar-benar tambahan di luar forecast. Semua SO aktif dihitung tanpa pemisahan jadwal; konfirmasi kebutuhan dan jadwal dengan sales sebelum membuat PO. Kuantitas belum dibulatkan atau disesuaikan MOQ. Prioritas diurutkan menurut risiko, kecepatan penjualan, konsistensi, omzet, estimasi profit dan jumlah bulan terjual.</p>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Prioritas</th><th>Item Code</th><th>Item Name</th><th>Rata-rata/bulan</th><th>Lead time</th><th>Forecast</th><th>SO outstanding</th><th>Total kebutuhan</th><th>Stock</th><th>Total PO outstanding</th><th>Rekomendasi PO</th></tr></thead><tbody>
+                @{ var poRank = 0; }
+                @foreach (var row in report.Recommended) { <tr><td>@(++poRank)</td><td>@row.ItemCode</td><td>@row.ItemName</td><td>@N(row.AverageMonthlySales)</td><td>@row.LeadTimeMonths bulan</td><td>@N(row.ForecastDemand)</td><td>@N(row.OutstandingSo)</td><td>@N(row.TotalDemand)</td><td>@N(row.CurrentStock)</td><td>@N(row.OutstandingPo)</td><td>@N(row.RecommendedPo)</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Missed Forecast Analysis</h3><p>Indikasi berdasarkan PO terakhir setiap supplier, supplier di master item, minimal 6 bulan dengan penjualan dalam 12 bulan sebelum PO, item tidak di PO tersebut, dan penjualan atau SO setelah tanggal PO. Sebanyak @report.Rows.Count(x => string.IsNullOrEmpty(x.Supplier)) item tanpa supplier master tidak dapat dicocokkan. PO lain yang muncul kemudian tidak membuktikan hubungan sebab-akibat; PO dari supplier yang sama tidak dapat muncul setelah PO terakhirnya. Permintaan dan penjualan dapat merujuk transaksi yang sama dan tidak dijumlahkan. Periksa stok dan kebutuhan historis sebelum menyimpulkan.</p>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Supplier</th><th>PO acuan</th><th>Tanggal</th><th>Item</th><th>Nama</th><th>Bulan terjual sebelumnya</th><th>Qty terjual setelah PO</th><th>Qty SO setelah PO</th><th>PO lain setelahnya</th><th>Analisa</th></tr></thead><tbody>
+                @foreach (var row in report.MissedForecast.OrderByDescending(x => x.PriorSalesMonths)) { <tr><td>@row.Supplier</td><td>@row.PoNumber</td><td>@row.PoDate.ToString("dd MMM yyyy")</td><td>@row.ItemCode</td><td>@row.ItemName</td><td>@row.PriorSalesMonths</td><td>@N(row.SubsequentSalesQty)</td><td>@N(row.SubsequentOrderQty)</td><td>@(string.IsNullOrEmpty(row.LaterPoNumbers) ? "Tidak ditemukan" : row.LaterPoNumbers)</td><td>Permintaan berulang berpotensi diprediksi; validasi stok dan PO saat itu.</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Products Not Recommended for Purchase</h3><p>Hindari pembelian otomatis untuk item berikut; kebutuhan khusus harus disetujui setelah pemeriksaan manual.</p>
+            <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Item Code</th><th>Item Name</th><th>Stock</th><th>Alasan</th></tr></thead><tbody>
+                @foreach (var row in report.Rows.Where(x => x.IsDisabled || x.IsSlowMoving || x.IsOverstock || !x.LastSaleDate.HasValue).OrderBy(x => x.ItemCode)) { <tr><td>@row.ItemCode</td><td>@row.ItemName</td><td>@N(row.CurrentStock)</td><td>@row.ExclusionReason</td></tr> }
+            </tbody></table></div>
+        </div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Management Recommendation</h3><ol>
+            <li>Validasi stok fisik item Critical sebelum menetapkan jumlah PO.</li><li>Konfirmasi tanggal kedatangan dan kuantitas PO outstanding kepada supplier.</li><li>Periksa SO terbuka dan alokasi pelanggan sebelum menyetujui forecast.</li><li>Masukkan item prioritas berdasarkan kebutuhan aktual dan MOQ yang disepakati.</li><li>Tunda item slow moving, dead stock dan overstock kecuali ada pesanan khusus.</li><li>Jangan menambah barang hanya untuk memenuhi MOQ tanpa proyeksi permintaan.</li><li>Evaluasi promosi atau transfer untuk stok dengan coverage lebih dari 12 bulan.</li><li>Verifikasi supplier master dan item yang tidak memiliki tanggal penjualan.</li><li>Bandingkan usulan dengan kebutuhan musiman dan permintaan pelanggan terbaru.</li><li>Tinjau indikasi missed forecast bersama tim pembelian dan sales.</li><li>Periksa estimasi biaya, currency, dan cash flow sebelum PO disetujui.</li><li>Perbarui analisis setiap bulan dan setelah PO atau SO besar masuk.</li>
+        </ol></div></section>
+        <section class="card shadow-sm mb-3"><div class="card-body"><h3>Conclusion</h3>
+            <p>Risiko terbesar adalah @report.Rows.Count(x => x.RiskLevel == "Critical" || x.RiskLevel == "High") item dengan coverage di bawah lead time; PO outstanding belum menjamin barang tiba tepat waktu.</p>
+            <p>Usulan teratas untuk PO berikutnya: @(report.Recommended.Any() ? string.Join(", ", report.Recommended.Take(5).Select(x => x.ItemCode)) : "tidak ada item yang memenuhi kriteria otomatis"). Validasi tabel forecast sebelum menetapkan PO. Jangan beli otomatis item pada daftar pengecualian; pantau ketat item Critical/High dan stok berlebih. Tindakan utama adalah mencocokkan stok fisik, SO, PO outstanding dan jadwal supplier sebelum menerbitkan PO.</p>
+        </div></section>
+    }
+</div>
+
+@code {
+    private PurchasePlanningReport? report;
+    private bool loading;
+    private string? error;
+    private string? completion;
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        error = null;
+        completion = null;
+        report = null;
+        await InvokeAsync(StateHasChanged);
+        await Task.Yield();
+        try
+        {
+            report = await PlanningService.LoadAsync();
+            completion = $"Analisa selesai: {report.Rows.Count:N0} item diperiksa dan {report.Recommended.Count():N0} item masuk usulan PO.";
+        }
+        catch (Exception ex) { error = $"Analisa tidak dapat dimuat: {ex.Message}"; }
+        finally { loading = false; }
+    }
+
+    private static string N(decimal value) => value.ToString("N2");
+    private static string CoverageValue(decimal? value) => value.HasValue ? N(value.Value) : "Tidak tersedia";
+    private static string Coverage(PurchasePlanningRow row) => CoverageValue(row.StockCoverage);
+    private static string Change(PurchasePlanningSalesPeriod period) => period.Previous <= 0 ? "Tidak tersedia" : $"{(period.Current - period.Previous) / period.Previous * 100:N1}%";
+    private static string Insight(PurchasePlanningRow row)
+    {
+        var status = row.IsDisabled || row.IsSlowMoving || row.IsOverstock || !row.LastSaleDate.HasValue
+            ? row.ExclusionReason
+            : $"Risiko {row.RiskLevel}; coverage {Coverage(row)} bulan";
+        return $"{status}; terjual pada {row.MonthsWithSales} bulan kalender; qty bersih 12 bulan {N(row.SalesLast12Months)} (minimum 0).";
+    }
+    private IEnumerable<(string Label, IEnumerable<PurchasePlanningRow> Rows)> AgingGroups()
+    {
+        yield return ("A. Tidak terjual 91–180 hari", report!.Rows.Where(x => x.IsSlowMoving && !x.IsDeadStock));
+        yield return ("B. Tidak terjual >180 hari", report.Rows.Where(x => x.IsDeadStock));
+        yield return ("Tanggal penjualan tidak tersedia", report.Rows.Where(x => !x.LastSaleDate.HasValue));
+    }
+}

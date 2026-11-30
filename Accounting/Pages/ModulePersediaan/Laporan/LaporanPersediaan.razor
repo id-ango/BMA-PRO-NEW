@@ -14,6 +14,7 @@
 @using eSoft.Pembelian.Services
 
 @using eSoft.LaporanStock.Services
+@using eSoft.LaporanStock.View
 @using Microsoft.AspNetCore.Components.Web
 
 @inject IExcelServices serviceXL
@@ -52,10 +53,10 @@
             <!-- Display Mode Buttons -->
             <div class="col-lg-6">
                 <div class="btn-group-wrapper">
-                    <button class="btn btn-outline-primary" @onclick="@(() => proses1())" title="Tampilkan mutasi per item">
+                    <button class="btn btn-outline-primary" @onclick="@(() => proses1())" disabled="@_isCheckingCost" title="Tampilkan mutasi per item">
                         <span class="oi oi-list"></span> Display Mutasi
                     </button>
-                    <button class="btn btn-outline-primary" @onclick="@(() => proses2())" title="Tampilkan qty per lokasi">
+                    <button class="btn btn-outline-primary" @onclick="@(() => proses2())" disabled="@_isCheckingCost" title="Tampilkan qty per lokasi">
                         <span class="oi oi-map"></span> Display Lokasi
                     </button>
                 </div>
@@ -66,16 +67,27 @@
         <div class="row mt-3 pt-2 border-top">
             <div class="col-12">
                 <label class="form-label d-block mb-2"><small class="text-muted">📊 Rekap Stock & Export</small></label>
-                <button class="btn btn-outline-primary btn-sm me-2" @onclick="@(() => proses3())" title="Tampilkan rekap stock">
+                <button class="btn btn-outline-primary btn-sm me-2" @onclick="@(() => proses3())" disabled="@_isCheckingCost" title="Tampilkan rekap stock">
                     <span class="oi oi-spreadsheet"></span> Display Rekap
                 </button>
-                <button class="btn btn-success btn-sm me-2" @onclick="DownloadMutasiLokasiToExcel">
+                <button class="btn btn-outline-primary btn-sm me-2" @onclick="CheckStockCost" disabled="@(_isCheckingCost || _isLoadingDetail)" title="Periksa selisih nilai stok tanpa mengubah data">
+                    @if (_isCheckingCost)
+                    {
+                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                    }
+                    else
+                    {
+                        <span class="oi oi-magnifying-glass"></span>
+                    }
+                    Periksa Nilai Stok
+                </button>
+                <button class="btn btn-success btn-sm me-2" @onclick="DownloadMutasiLokasiToExcel" disabled="@_isCheckingCost">
                     <span class="oi oi-cloud-download"></span> Export Mutasi + Lokasi
                 </button>
-                <button class="btn btn-success btn-sm me-2" @onclick="DownloadRekapToExcel">
+                <button class="btn btn-success btn-sm me-2" @onclick="DownloadRekapToExcel" disabled="@_isCheckingCost">
                     <span class="oi oi-cloud-download"></span> Export Rekap to Excel
                 </button>
-                <button class="btn btn-success btn-sm" @onclick="DownloadRekapPjlSlsToExcel">
+                <button class="btn btn-success btn-sm" @onclick="DownloadRekapPjlSlsToExcel" disabled="@_isCheckingCost">
                     <span class="oi oi-cloud-download"></span> Export (PJL vs SLS)
                 </button>
             </div>
@@ -130,6 +142,98 @@
         </div>
         break;
 
+    case 4:
+        <div class="container">
+            <h4>Pemeriksaan Nilai Stok</h4>
+            <div class="alert alert-info">
+                Pemeriksaan membandingkan nilai master saat ini dengan saldo awal dan seluruh mutasi tersimpan,
+                termasuk transaksi bertanggal mendatang. Rentang tanggal di atas tidak digunakan.
+                Saldo dapat berbeda dari kartu stok untuk periode tertentu karena cara menghitung saldo awal berbeda.
+                Item dengan adjustment harga nol juga ditampilkan meskipun tidak ada selisih Cost.
+                Simulasi menggunakan saldo awal dan mutasi tercatat sebelum tanggal adjustment, bukan Cost master saat ini.
+                Retur pembelian dihitung sebagai pengurang Cost. Simulasi hanya perkiraan dan tidak memperhitungkan
+                perubahan harga pokok transaksi setelah adjustment. Hasil ini hanya untuk ditinjau;
+                tidak ada stok atau adjustment yang diubah.
+            </div>
+            @if (_isCheckingCost)
+            {
+                <div class="alert alert-info" role="status">
+                    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                    Sedang memeriksa nilai stok dan adjustment tanpa harga...
+                </div>
+            }
+            else if (!string.IsNullOrEmpty(_stockCostError))
+            {
+                <div class="alert alert-danger" role="alert">Pemeriksaan gagal: @_stockCostError</div>
+            }
+            else
+            {
+                <div class="alert alert-success" role="status">
+                    Pemeriksaan selesai. Ditemukan @StockCostReview.Count item untuk ditinjau;
+                    @StockCostReview.Count(x => x.QtyNolCostTersisa) item memiliki Qty master nol dan Cost tersisa.
+                    @StockCostReview.Sum(x => x.AdjustmentTanpaHarga.Count) baris adjustment memiliki harga nol.
+                </div>
+                @if (StockCostReview.Count > 0)
+                {
+                    <DataGridComponent Items="StockCostReview" TotalEnabled="false"
+                                       GetFilterableText="@(item => $"{item.ItemCode} {item.NamaItem} {string.Join(" ", item.AdjustmentTanpaHarga.Select(x => x.NoFaktur))}")">
+                        <TableHeader>
+                            <th>Item</th>
+                            <th>Qty Master</th>
+                            <th>Qty Mutasi</th>
+                            <th>Cost Master</th>
+                            <th>Cost Mutasi</th>
+                            <th>Selisih Master − Mutasi</th>
+                            <th>Adjustment Harga Nol</th>
+                        </TableHeader>
+                        <RowTemplate>
+                            <td>
+                                <strong>@context.ItemCode</strong><br />@context.NamaItem
+                                @if (context.QtyNolCostTersisa)
+                                {
+                                    <br /><span class="badge bg-warning text-dark">Qty nol, Cost tersisa</span>
+                                }
+                            </td>
+                            <td class="text-end">@context.QtyMaster.ToString("N4") @context.Satuan</td>
+                            <td class="text-end">@context.QtyMutasi.ToString("N4")</td>
+                            <td class="text-end">@context.CostMaster.ToString("N4")</td>
+                            <td class="text-end">@context.CostMutasi.ToString("N4")</td>
+                            <td class="text-end">@context.SelisihCost.ToString("N4")</td>
+                            <td>
+                                @if (context.AdjustmentTanpaHarga.Count == 0)
+                                {
+                                    <span>Tidak ada</span>
+                                }
+                                else
+                                {
+                                    <details>
+                                        <summary>@context.AdjustmentTanpaHarga.Count baris</summary>
+                                        @foreach (var adjustment in context.AdjustmentTanpaHarga.OrderBy(x => x.Tanggal))
+                                        {
+                                            <div class="border-top mt-2 pt-2">
+                                                <strong>@adjustment.NoFaktur</strong> (@adjustment.Tanggal.ToString("dd/MM/yyyy"))<br />
+                                                Qty adjustment: @adjustment.Qty.ToString("N4"); Jumlah tersimpan: @adjustment.Jumlah.ToString("N4")<br />
+                                                @if (adjustment.HargaSimulasi.HasValue && adjustment.JumlahSimulasi.HasValue)
+                                                {
+                                                    <span>Saldo sebelum tanggal: Qty @adjustment.QtySebelumnya.Value.ToString("N4"), Cost @adjustment.CostSebelumnya.Value.ToString("N4")</span><br />
+                                                    <span>Harga simulasi: @adjustment.HargaSimulasi.Value.ToString("N4"); nilai simulasi: @adjustment.JumlahSimulasi.Value.ToString("N4")</span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="text-warning">Tinjau manual: @adjustment.AlasanTinjau</span>
+                                                }
+                                            </div>
+                                        }
+                                    </details>
+                                }
+                            </td>
+                        </RowTemplate>
+                    </DataGridComponent>
+                }
+            }
+        </div>
+        break;
+
     case 3:
         <div class="container">
             <DataGridComponent Items="TransRekap"
@@ -177,6 +281,9 @@
     private List<IcItem> TransItem = new();
     private List<IcItemQtyByLocationView> TransItemLokasi = new();
     private List<IcRekapStock> TransRekap = new();
+    private List<StockCostReviewView> StockCostReview = new();
+    private bool _isCheckingCost;
+    private string _stockCostError;
 
     // Cache untuk detail mutasi per ItemCode + range tanggal
     private Dictionary<string, List<IcStockCardView>> _detailCache = new();
@@ -224,6 +331,34 @@
         DetailOpen2 = false;
         DetailOpen3 = false;
         _shouldRender = true;
+    }
+
+    private async Task CheckStockCost()
+    {
+        if (_isCheckingCost || _isLoadingDetail)
+            return;
+
+        Tampilan = 4;
+        _isCheckingCost = true;
+        _stockCostError = null;
+        StockCostReview = new();
+        _shouldRender = true;
+        StateHasChanged();
+        await Task.Yield();
+
+        try
+        {
+            StockCostReview = await services.GetStockCostReviewAsync();
+        }
+        catch (Exception ex)
+        {
+            _stockCostError = ex.Message;
+        }
+        finally
+        {
+            _isCheckingCost = false;
+            _shouldRender = true;
+        }
     }
 
     private void proses1()

@@ -7,6 +7,79 @@ namespace Accounting.Services;
 
 public static class InventoryAnalysisPdfExporter
 {
+    public static byte[] GeneratePurchaseRecommendation(DateTime asOfDate, IEnumerable<InventoryAnalysisRow> filteredRows, string typeFilter, string statusFilter, string searchText)
+    {
+        var rows = filteredRows.Where(row => row.HasPurchaseRecommendation).OrderBy(row => row.ItemCode).ToList();
+        var totals = rows
+            .Where(row => row.PurchaseRecommendationPrice > 0 && !string.IsNullOrWhiteSpace(row.PurchaseRecommendationCurrency))
+            .GroupBy(row => row.PurchaseRecommendationCurrency)
+            .OrderBy(group => group.Key)
+            .ToList();
+        var incompleteCount = rows.Count(row => row.PurchaseRecommendationPrice <= 0 || string.IsNullOrWhiteSpace(row.PurchaseRecommendationCurrency));
+
+        return Document.Create(document =>
+        {
+            document.Page(page =>
+            {
+                page.Size(PageSizes.A4.Landscape());
+                page.Margin(24);
+                page.DefaultTextStyle(style => style.FontSize(8).FontColor(Colors.Grey.Darken4));
+                page.Header().Column(header =>
+                {
+                    header.Item().Text("Rekomendasi Purchase Order (PO)").FontSize(18).Bold().FontColor(Colors.Blue.Darken3);
+                    header.Item().Text($"Per tanggal {asOfDate:dd-MM-yyyy} | {rows.Count:N0} item | Dibuat {DateTime.Now:dd-MM-yyyy HH:mm}");
+                    header.Item().Text($"Filter: Jenis {typeFilter} | Status {statusFilter} | Pencarian {(string.IsNullOrWhiteSpace(searchText) ? "Semua" : searchText)}");
+                });
+                page.Content().PaddingVertical(10).Column(column =>
+                {
+                    column.Spacing(8);
+                    column.Item().Text("Harga beli menggunakan HrgUsd pada master item; jika tidak tersedia, digunakan Harga dalam IDR. Nilai PO = jumlah rekomendasi × harga beli.");
+                    if (rows.Count == 0)
+                    {
+                        column.Item().Text("Tidak ada rekomendasi PO untuk filter yang dipilih.");
+                        return;
+                    }
+
+                    column.Item().Table(table =>
+                    {
+                        table.ColumnsDefinition(columns =>
+                        {
+                            columns.RelativeColumn(3); columns.RelativeColumn(0.7f);
+                            columns.RelativeColumn(0.9f); columns.RelativeColumn(0.9f); columns.RelativeColumn(0.9f);
+                            columns.RelativeColumn(0.9f); columns.RelativeColumn(0.8f); columns.RelativeColumn(1.3f); columns.RelativeColumn(1.5f);
+                        });
+                        table.Header(header =>
+                        {
+                            foreach (var label in new[] { "Item", "Satuan", "Stock Saat Ini", "Sisa SO", "Sisa PO", "Rekom PO", "Mata Uang", "Harga Beli", "Nilai PO" })
+                                header.Cell().Background(Colors.Blue.Darken3).Padding(3).Text(label).FontColor(Colors.White).Bold();
+                        });
+                        foreach (var item in rows)
+                        {
+                            Cells(table, $"{item.ItemCode}\n{item.NamaItem}", item.Satuan, item.StockQty.ToString("N2"),
+                                item.SoRemainingQty.ToString("N2"), item.PoRemainingQty.ToString("N2"), item.RecommendedPoQty.ToString("N0"),
+                                string.IsNullOrWhiteSpace(item.PurchaseRecommendationCurrency) ? "Belum tersedia" : item.PurchaseRecommendationCurrency,
+                                item.PurchaseRecommendationPrice > 0 ? item.PurchaseRecommendationPrice.ToString("N4") : "Belum tersedia",
+                                item.PurchaseRecommendationPrice > 0 ? (item.RecommendedPoQty * item.PurchaseRecommendationPrice).ToString("N4") : "Belum tersedia");
+                        }
+                    });
+                    column.Item().Text("Total Nilai Rekomendasi PO per Mata Uang").FontSize(10).Bold().FontColor(Colors.Blue.Darken3);
+                    foreach (var total in totals)
+                        column.Item().Text($"{total.Key}: {total.Sum(item => item.RecommendedPoQty * item.PurchaseRecommendationPrice):N4}").Bold();
+                    if (incompleteCount > 0)
+                        column.Item().Text($"{incompleteCount:N0} item memiliki harga beli atau mata uang yang belum tersedia dan tidak termasuk dalam total. Lengkapi data master item untuk mendapatkan total lengkap.");
+                    column.Item().Text("Total mata uang berbeda tidak digabungkan karena tidak ada kurs konversi yang digunakan.");
+                });
+                page.Footer().AlignCenter().Text(text =>
+                {
+                    text.Span("Halaman ");
+                    text.CurrentPageNumber();
+                    text.Span(" dari ");
+                    text.TotalPages();
+                });
+            });
+        }).GeneratePdf();
+    }
+
     public static byte[] Generate(InventoryAnalysisReport report, bool fullReport)
     {
         return Document.Create(document =>

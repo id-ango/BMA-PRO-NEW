@@ -67,6 +67,175 @@ namespace eSoft.LaporanStock.Services
         }
 
         #region Laporan
+        public async Task<List<StockCostReviewView>> GetStockCostReviewAsync()
+        {
+            var items = await _context.IcItems.AsNoTracking()
+                .Select(x => new StockCostReviewView
+                {
+                    ItemCode = x.ItemCode,
+                    NamaItem = x.NamaItem,
+                    Satuan = x.Satuan,
+                    JnsBrng = x.JnsBrng,
+                    CostMethod = x.CostMethod,
+                    QtyMaster = x.Qty,
+                    CostMaster = x.Cost,
+                    QtyAwal = x.SaldoAwal,
+                    CostAwal = x.CostAwal,
+                    QtyMutasi = x.SaldoAwal,
+                    CostMutasi = x.CostAwal
+                }).ToListAsync();
+
+            var itemsByCode = items.Where(x => !string.IsNullOrEmpty(x.ItemCode))
+                .GroupBy(x => x.ItemCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.OrdinalIgnoreCase);
+
+            var purchases = await (from h in _contextIR.IrTransHs.AsNoTracking()
+                                   join d in _contextIR.IrTransDs.AsNoTracking() on h.IrTransHId equals d.IrTransHId
+                                   where d.ItemCode != null
+                                   group d by new { d.ItemCode, h.Kode } into g
+                                   select new { g.Key.ItemCode, g.Key.Kode, Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.JumDpp) })
+                .ToListAsync();
+            foreach (var movement in purchases)
+            {
+                if (itemsByCode.TryGetValue(movement.ItemCode, out var matches))
+                    foreach (var item in matches)
+                    {
+                        item.QtyMutasi += movement.Kode == "82" ? movement.Qty : -movement.Qty;
+                        item.CostMutasi += movement.Cost;
+                    }
+            }
+
+            var inventory = await (from h in _context.IcTransHs.AsNoTracking()
+                                   join d in _context.IcTransDs.AsNoTracking() on h.IcTransHId equals d.IcTransHId
+                                   where d.ItemCode != null && (h.Kode == "81" || h.Kode == "72")
+                                   group d by d.ItemCode into g
+                                   select new { ItemCode = g.Key, Qty = g.Sum(x => x.QtyShp), Cost = g.Sum(x => x.Jumlah) })
+                .ToListAsync();
+            foreach (var movement in inventory)
+            {
+                if (itemsByCode.TryGetValue(movement.ItemCode, out var matches))
+                    foreach (var item in matches)
+                    {
+                        item.QtyMutasi += movement.Qty;
+                        item.CostMutasi += movement.Cost;
+                    }
+            }
+
+            var sales = await (from h in _contextOE.OeTransHs.AsNoTracking()
+                               join d in _contextOE.OeTransDs.AsNoTracking() on h.OeTransHId equals d.OeTransHId
+                               where d.ItemCode != null
+                               group d by new { d.ItemCode, h.Kode } into g
+                               select new { g.Key.ItemCode, g.Key.Kode, Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.Cost) })
+                .ToListAsync();
+            foreach (var movement in sales)
+            {
+                if (itemsByCode.TryGetValue(movement.ItemCode, out var matches))
+                    foreach (var item in matches)
+                    {
+                        item.QtyMutasi += movement.Kode == "94" ? -movement.Qty : movement.Qty;
+                        item.CostMutasi += movement.Kode == "94" ? -movement.Cost : movement.Cost;
+                    }
+            }
+
+            var zeroPriceAdjustments = await (from h in _context.IcTransHs.AsNoTracking()
+                                              join d in _context.IcTransDs.AsNoTracking() on h.IcTransHId equals d.IcTransHId
+                                              where h.Kode == "81" && d.ItemCode != null && d.QtyShp != 0 && d.Harga == 0
+                                              select new { d.ItemCode, h.NoFaktur, d.Tanggal, Qty = d.QtyShp, d.Jumlah })
+                .ToListAsync();
+            foreach (var adjustment in zeroPriceAdjustments)
+            {
+                if (itemsByCode.TryGetValue(adjustment.ItemCode, out var matches))
+                    foreach (var item in matches)
+                        item.AdjustmentTanpaHarga.Add(new StockZeroPriceAdjustmentView
+                        {
+                            NoFaktur = adjustment.NoFaktur,
+                            Tanggal = adjustment.Tanggal,
+                            Qty = adjustment.Qty,
+                            Jumlah = adjustment.Jumlah
+                        });
+            }
+
+            await SimulateZeroPriceAdjustmentsAsync(items);
+
+            return items.Where(x => x.QtyNolCostTersisa || x.SelisihCost != 0 || x.AdjustmentTanpaHarga.Count != 0)
+                .OrderBy(x => x.ItemCode).ToList();
+        }
+
+        private async Task SimulateZeroPriceAdjustmentsAsync(List<StockCostReviewView> items)
+        {
+            var candidates = items.Where(x => !string.IsNullOrEmpty(x.ItemCode) && x.AdjustmentTanpaHarga.Count > 0).ToList();
+            if (candidates.Count == 0)
+                return;
+
+            var movements = new Dictionary<string, List<StockCostHistoryMovement>>(StringComparer.OrdinalIgnoreCase);
+            void AddMovement(string itemCode, DateTime detailDate, DateTime headerDate, decimal qty, decimal cost,
+                int count, bool unsupported, bool zeroPriceAdjustment)
+            {
+                if (!movements.TryGetValue(itemCode, out var itemMovements))
+                {
+                    itemMovements = new List<StockCostHistoryMovement>();
+                    movements.Add(itemCode, itemMovements);
+                }
+
+                itemMovements.Add(new StockCostHistoryMovement
+                {
+                    Tanggal = detailDate.Date < headerDate.Date ? detailDate.Date : headerDate.Date,
+                    Qty = qty,
+                    Cost = cost,
+                    Count = count,
+                    TanggalTidakSesuai = detailDate.Date != headerDate.Date,
+                    KodeTidakDidukung = unsupported,
+                    AdjustmentTanpaHarga = zeroPriceAdjustment
+                });
+            }
+
+            var maxDate = candidates.SelectMany(x => x.AdjustmentTanpaHarga).Max(x => x.Tanggal.Date);
+            var codes = candidates.Select(x => x.ItemCode).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var batch in codes.Chunk(500))
+            {
+                var purchases = await (from h in _contextIR.IrTransHs.AsNoTracking()
+                                       join d in _contextIR.IrTransDs.AsNoTracking() on h.IrTransHId equals d.IrTransHId
+                                       where batch.Contains(d.ItemCode) && (d.Tanggal.Date <= maxDate || h.Tanggal.Date <= maxDate)
+                                       group d by new { d.ItemCode, DetailDate = d.Tanggal.Date, HeaderDate = h.Tanggal.Date, h.Kode } into g
+                                       select new { g.Key.ItemCode, g.Key.DetailDate, g.Key.HeaderDate, g.Key.Kode,
+                                           Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.JumDpp), Count = g.Count() }).ToListAsync();
+                foreach (var movement in purchases)
+                {
+                    var sign = movement.Kode == "83" ? -1 : 1;
+                    AddMovement(movement.ItemCode, movement.DetailDate, movement.HeaderDate, sign * movement.Qty,
+                        sign * movement.Cost, movement.Count, movement.Kode != "82" && movement.Kode != "83", false);
+                }
+
+                var inventory = await (from h in _context.IcTransHs.AsNoTracking()
+                                       join d in _context.IcTransDs.AsNoTracking() on h.IcTransHId equals d.IcTransHId
+                                       where batch.Contains(d.ItemCode) && h.Kode != "90" && (d.Tanggal.Date <= maxDate || h.Tanggal.Date <= maxDate)
+                                       group d by new { d.ItemCode, DetailDate = d.Tanggal.Date, HeaderDate = h.Tanggal.Date,
+                                           h.Kode, ZeroPrice = h.Kode == "81" && d.Harga == 0 && d.QtyShp != 0 } into g
+                                       select new { g.Key.ItemCode, g.Key.DetailDate, g.Key.HeaderDate, g.Key.Kode, g.Key.ZeroPrice,
+                                           Qty = g.Sum(x => x.QtyShp), Cost = g.Sum(x => x.Jumlah), Count = g.Count() }).ToListAsync();
+                foreach (var movement in inventory)
+                    AddMovement(movement.ItemCode, movement.DetailDate, movement.HeaderDate, movement.Qty, movement.Cost,
+                        movement.Count, movement.Kode != "81", movement.ZeroPrice);
+
+                var sales = await (from h in _contextOE.OeTransHs.AsNoTracking()
+                                   join d in _contextOE.OeTransDs.AsNoTracking() on h.OeTransHId equals d.OeTransHId
+                                   where batch.Contains(d.ItemCode) && (d.Tanggal.Date <= maxDate || h.Tanggal.Date <= maxDate)
+                                   group d by new { d.ItemCode, DetailDate = d.Tanggal.Date, HeaderDate = h.Tanggal.Date, h.Kode } into g
+                                   select new { g.Key.ItemCode, g.Key.DetailDate, g.Key.HeaderDate, g.Key.Kode,
+                                       Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.Cost), Count = g.Count() }).ToListAsync();
+                foreach (var movement in sales)
+                {
+                    var sign = movement.Kode == "94" ? -1 : 1;
+                    AddMovement(movement.ItemCode, movement.DetailDate, movement.HeaderDate, sign * movement.Qty,
+                        sign * movement.Cost, movement.Count, movement.Kode != "94" && movement.Kode != "95", false);
+                }
+            }
+
+            foreach (var item in candidates)
+                StockCostSimulation.Calculate(item, movements.TryGetValue(item.ItemCode, out var history)
+                    ? history : Enumerable.Empty<StockCostHistoryMovement>());
+        }
+
         public List<IcStockCardView> CetakMutasi(DateTime Tanggal1, DateTime Tanggal2, string kodeBank)
         {
             //   decimal SldAwalJual = 0;
@@ -2164,6 +2333,9 @@ namespace eSoft.LaporanStock.Services
                     Category = item.Category,
                     JenisItem = InventoryAnalysisClassification.Classify(item.Category, item.Divisi, item.AcctSet, item.NamaItem),
                     StockQty = Math.Max(item.Qty, 0),
+                    PurchasePriceForeign = item.HrgUsd,
+                    PurchasePriceLocal = item.Harga,
+                    CurrencyCode = item.CurrencyCode,
                     UnitCost = item.HrgNetto > 0
                         ? item.HrgNetto
                         : (item.Harga > 0 ? item.Harga : (item.Qty > 0 ? item.Cost / item.Qty : 0)),

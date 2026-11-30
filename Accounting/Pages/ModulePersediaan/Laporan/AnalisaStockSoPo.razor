@@ -2,13 +2,14 @@
 @attribute [Authorize(Roles = "Admin, Finance, Warehouse")]
 @using eSoft.LaporanStock.Services
 @using eSoft.LaporanStock.View
+@using Accounting.Services
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.JSInterop
 @using ClosedXML.Excel
 @inject ILaporanStockServices StockReportService
 @inject IJSRuntime JS
 
-<link rel="stylesheet" href="css/analisa-stock-so-po.css?v=3" />
+<link rel="stylesheet" href="css/analisa-stock-so-po.css?v=5" />
 
 <div class="container-fluid analysis-page">
     <div class="dont-print">
@@ -40,7 +41,7 @@
                         </select>
                     </div>
                     <div class="col-md-2">
-                        <button class="btn btn-primary w-100" disabled="@IsLoading" @onclick="LoadReport">
+                        <button class="btn btn-primary w-100" disabled="@(IsLoading || IsExporting)" @onclick="LoadReport">
                             @if (IsLoading) { <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span> }
                             @(IsLoading ? "Memproses..." : "Muat Analisa")
                         </button>
@@ -53,6 +54,11 @@
                     <div class="col-md-2">
                         <button class="btn btn-outline-danger w-100" disabled="@(!CanExport)" @onclick="PrintPdfFull" title="Cetak laporan lengkap atau simpan sebagai PDF">
                             Cetak / Simpan PDF Lengkap
+                        </button>
+                    </div>
+                    <div class="col-md-2">
+                        <button class="btn btn-outline-danger w-100" disabled="@(!CanExport)" @onclick="ExportPurchaseRecommendationPdf" title="Download PDF rekomendasi PO">
+                            Download PDF Rekomendasi PO
                         </button>
                     </div>
                     <div class="col-md-1">
@@ -101,7 +107,7 @@
                 {
                     <div class="alert alert-info mt-3 mb-0" role="status" aria-live="polite">
                         <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
-                        Excel sedang dibuat dan diunduh. Tombol ekspor akan aktif kembali setelah proses selesai.
+                        Laporan sedang dibuat dan diunduh. Tombol ekspor akan aktif kembali setelah proses selesai.
                     </div>
                 }
             </div>
@@ -491,6 +497,39 @@
         finally
         {
             PrintMode = "summary";
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task ExportPurchaseRecommendationPdf()
+    {
+        if (!CanExport)
+            return;
+
+        var reportDate = Report.AsOfDate;
+        var rows = FilteredRows.ToList();
+        var typeFilter = TypeFilter;
+        var statusFilter = StatusFilter;
+        var searchText = SearchText;
+        IsExporting = true;
+        CompletionMessage = null;
+        await InvokeAsync(StateHasChanged);
+        await Task.Yield();
+        try
+        {
+            var pdf = InventoryAnalysisPdfExporter.GeneratePurchaseRecommendation(reportDate, rows, typeFilter, statusFilter, searchText);
+            using var stream = new MemoryStream(pdf);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("downloadFileFromStream", $"Rekomendasi_PO_{reportDate:yyyyMMdd}.pdf", streamRef);
+            CompletionMessage = "PDF rekomendasi PO berhasil dibuat dan unduhan dimulai.";
+        }
+        catch (Exception ex)
+        {
+            CompletionMessage = $"Export PDF rekomendasi PO gagal: {ex.Message}";
+        }
+        finally
+        {
+            IsExporting = false;
             await InvokeAsync(StateHasChanged);
         }
     }

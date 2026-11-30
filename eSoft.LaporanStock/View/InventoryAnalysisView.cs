@@ -62,6 +62,11 @@ namespace eSoft.LaporanStock.View
         public string Lokasi { get; set; }
         public decimal StockQty { get; set; }
         public decimal UnitCost { get; set; }
+        public decimal PurchasePriceForeign { get; set; }
+        public decimal PurchasePriceLocal { get; set; }
+        public string CurrencyCode { get; set; }
+        public decimal PurchaseRecommendationPrice => PurchasePriceForeign > 0 ? PurchasePriceForeign : PurchasePriceLocal;
+        public string PurchaseRecommendationCurrency => PurchasePriceForeign > 0 ? CurrencyCode?.Trim().ToUpperInvariant() : "IDR";
         public decimal StockValue => StockQty * UnitCost;
         public DateTime? LastOutDate { get; set; }
         public int? DaysSinceLastOut { get; set; }

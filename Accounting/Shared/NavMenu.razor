@@ -134,6 +134,13 @@
                                 <span aria-hidden="true"></span> Laporan Item/Order
                             </NavLink>
                         </li>
+                        <AuthorizeView Roles="Admin, Finance" Context="purchasePlanningAuth">
+                            <li class="nav-item px-3">
+                                <NavLink class="nav-link" href="ModuleBeli/PerencanaanPo">
+                                    <span aria-hidden="true"></span> Perencanaan PO
+                                </NavLink>
+                            </li>
+                        </AuthorizeView>
 
                     </ul>
 
