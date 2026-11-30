@@ -67,10 +67,33 @@ namespace eSoft.LaporanStock.Services
         }
 
         #region Laporan
-        public async Task<List<StockCostReviewView>> GetStockCostReviewAsync()
+        public async Task<List<StockCostReviewView>> GetStockCostReviewAsync(DateTime tanggalAwal, DateTime tanggalAkhir)
         {
-            var items = await _context.IcItems.AsNoTracking()
-                .Select(x => new StockCostReviewView
+            tanggalAwal = tanggalAwal.Date;
+            tanggalAkhir = tanggalAkhir.Date;
+            if (tanggalAwal > tanggalAkhir)
+                throw new ArgumentException("Dari Tanggal tidak boleh lebih besar dari Sd Tanggal.");
+
+            var masterItems = await _context.IcItems.AsNoTracking()
+                .Select(x => new IcItem
+                {
+                    ItemCode = x.ItemCode,
+                    NamaItem = x.NamaItem,
+                    Satuan = x.Satuan,
+                    JnsBrng = x.JnsBrng,
+                    CostMethod = x.CostMethod,
+                    Qty = x.Qty,
+                    Cost = x.Cost,
+                    SaldoAwal = x.SaldoAwal,
+                    CostAwal = x.CostAwal,
+                    Harga = x.Harga
+                }).ToListAsync();
+            var openingBalances = await GetOpeningStockCardsAsync(masterItems, tanggalAwal);
+            var items = masterItems.Select(x =>
+            {
+                var opening = !string.IsNullOrEmpty(x.ItemCode) && openingBalances.TryGetValue(x.ItemCode, out var balance)
+                    ? balance : null;
+                return new StockCostReviewView
                 {
                     ItemCode = x.ItemCode,
                     NamaItem = x.NamaItem,
@@ -81,9 +104,10 @@ namespace eSoft.LaporanStock.Services
                     CostMaster = x.Cost,
                     QtyAwal = x.SaldoAwal,
                     CostAwal = x.CostAwal,
-                    QtyMutasi = x.SaldoAwal,
-                    CostMutasi = x.CostAwal
-                }).ToListAsync();
+                    QtyMutasi = opening?.Qty ?? x.SaldoAwal,
+                    CostMutasi = opening?.Cost ?? x.CostAwal
+                };
+            }).ToList();
 
             var itemsByCode = items.Where(x => !string.IsNullOrEmpty(x.ItemCode))
                 .GroupBy(x => x.ItemCode, StringComparer.OrdinalIgnoreCase)
@@ -91,7 +115,8 @@ namespace eSoft.LaporanStock.Services
 
             var purchases = await (from h in _contextIR.IrTransHs.AsNoTracking()
                                    join d in _contextIR.IrTransDs.AsNoTracking() on h.IrTransHId equals d.IrTransHId
-                                   where d.ItemCode != null
+                                   where d.ItemCode != null && h.Tanggal.Date >= tanggalAwal && h.Tanggal.Date <= tanggalAkhir
+                                       && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
                                    group d by new { d.ItemCode, h.Kode } into g
                                    select new { g.Key.ItemCode, g.Key.Kode, Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.JumDpp) })
                 .ToListAsync();
@@ -108,6 +133,8 @@ namespace eSoft.LaporanStock.Services
             var inventory = await (from h in _context.IcTransHs.AsNoTracking()
                                    join d in _context.IcTransDs.AsNoTracking() on h.IcTransHId equals d.IcTransHId
                                    where d.ItemCode != null && (h.Kode == "81" || h.Kode == "72")
+                                       && h.Tanggal.Date >= tanggalAwal && h.Tanggal.Date <= tanggalAkhir
+                                       && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
                                    group d by d.ItemCode into g
                                    select new { ItemCode = g.Key, Qty = g.Sum(x => x.QtyShp), Cost = g.Sum(x => x.Jumlah) })
                 .ToListAsync();
@@ -123,7 +150,8 @@ namespace eSoft.LaporanStock.Services
 
             var sales = await (from h in _contextOE.OeTransHs.AsNoTracking()
                                join d in _contextOE.OeTransDs.AsNoTracking() on h.OeTransHId equals d.OeTransHId
-                               where d.ItemCode != null
+                               where d.ItemCode != null && h.Tanggal.Date >= tanggalAwal && h.Tanggal.Date <= tanggalAkhir
+                                   && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
                                group d by new { d.ItemCode, h.Kode } into g
                                select new { g.Key.ItemCode, g.Key.Kode, Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.Cost) })
                 .ToListAsync();
@@ -505,6 +533,11 @@ namespace eSoft.LaporanStock.Services
                 }
             }
 
+            return HitungSaldoAwalKartu(MasterStock, TransAwal);
+        }
+
+        private static IcItemView HitungSaldoAwalKartu(IcItem MasterStock, List<IcStockCardView> TransAwal)
+        {
             IcItemView Awalitem = new();
             Awalitem.ItemCode = MasterStock.ItemCode;
             Awalitem.SaldoAwal = MasterStock.SaldoAwal;
@@ -600,6 +633,42 @@ namespace eSoft.LaporanStock.Services
             return Awalitem;
 
         }
+
+        private async Task<Dictionary<string, IcItemView>> GetOpeningStockCardsAsync(List<IcItem> masterItems, DateTime tanggalAwal)
+        {
+            var purchases = await _contextIR.IrTransDs.AsNoTracking()
+                .Where(x => x.ItemCode != null && x.Tanggal.Date < tanggalAwal.Date)
+                .Select(x => new IcStockCardView
+                {
+                    Tanggal = x.Tanggal, Kode = x.Kode, ItemCode = x.ItemCode,
+                    Qty = x.Qty, Jumlah = x.JumDpp, HrgJual = 0
+                }).ToListAsync();
+            var inventory = await _context.IcTransDs.AsNoTracking()
+                .Where(x => x.ItemCode != null && x.Tanggal.Date < tanggalAwal.Date)
+                .Select(x => new IcStockCardView
+                {
+                    Tanggal = x.Tanggal, Kode = x.Kode, ItemCode = x.ItemCode,
+                    Qty = x.QtyShp, Jumlah = x.Jumlah, HrgJual = 0
+                }).ToListAsync();
+            var sales = await _contextOE.OeTransDs.AsNoTracking()
+                .Where(x => x.ItemCode != null && x.Tanggal.Date < tanggalAwal.Date)
+                .Select(x => new IcStockCardView
+                {
+                    Tanggal = x.Tanggal, Kode = x.Kode, ItemCode = x.ItemCode,
+                    Qty = x.Qty, Jumlah = x.Jumlah, HrgJual = x.Harga
+                }).ToListAsync();
+
+            var history = purchases.Concat(inventory).Concat(sales)
+                .ToLookup(x => x.ItemCode, StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, IcItemView>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in masterItems.Where(x => !string.IsNullOrEmpty(x.ItemCode)))
+            {
+                if (!result.ContainsKey(item.ItemCode))
+                    result.Add(item.ItemCode, HitungSaldoAwalKartu(item, history[item.ItemCode].ToList()));
+            }
+            return result;
+        }
+
         public async Task prosesStock(IProgress<string> progress = null)
         {
             var stopwatch = Stopwatch.StartNew();

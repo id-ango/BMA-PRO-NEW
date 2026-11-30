@@ -146,10 +146,11 @@
         <div class="container">
             <h4>Pemeriksaan Nilai Stok</h4>
             <div class="alert alert-info">
-                Pemeriksaan membandingkan nilai master saat ini dengan saldo awal dan seluruh mutasi tersimpan,
-                termasuk transaksi bertanggal mendatang. Rentang tanggal di atas tidak digunakan.
-                Saldo dapat berbeda dari kartu stok untuk periode tertentu karena cara menghitung saldo awal berbeda.
-                Item dengan adjustment harga nol juga ditampilkan meskipun tidak ada selisih Cost.
+                Qty dan Cost Kartu menggunakan perhitungan kartu stok untuk periode
+                @_stockCostStart.ToString("dd/MM/yyyy") sampai @_stockCostEnd.ToString("dd/MM/yyyy").
+                Cost master adalah nilai terkini, bukan nilai pada tanggal akhir periode; transaksi setelah tanggal akhir
+                dapat menyebabkan perbedaan. Periksa periode dan riwayat sebelum menyimpulkan bahwa data salah.
+                Item dengan adjustment harga nol pada seluruh riwayat juga ditampilkan meskipun tidak ada selisih Cost.
                 Simulasi menggunakan saldo awal dan mutasi tercatat sebelum tanggal adjustment, bukan Cost master saat ini.
                 Retur pembelian dihitung sebagai pengurang Cost. Simulasi hanya perkiraan dan tidak memperhitungkan
                 perubahan harga pokok transaksi setelah adjustment. Hasil ini hanya untuk ditinjau;
@@ -168,6 +169,10 @@
             }
             else
             {
+                @if (Tanggal1.Date != _stockCostStart || Tanggal2.Date != _stockCostEnd)
+                {
+                    <div class="alert alert-warning">Rentang tanggal telah berubah. Klik Periksa Nilai Stok lagi untuk memperbarui hasil.</div>
+                }
                 <div class="alert alert-success" role="status">
                     Pemeriksaan selesai. Ditemukan @StockCostReview.Count item untuk ditinjau;
                     @StockCostReview.Count(x => x.QtyNolCostTersisa) item memiliki Qty master nol dan Cost tersisa.
@@ -180,10 +185,10 @@
                         <TableHeader>
                             <th>Item</th>
                             <th>Qty Master</th>
-                            <th>Qty Mutasi</th>
+                            <th>Qty Kartu</th>
                             <th>Cost Master</th>
-                            <th>Cost Mutasi</th>
-                            <th>Selisih Master − Mutasi</th>
+                            <th>Cost Kartu</th>
+                            <th>Selisih Master − Kartu</th>
                             <th>Adjustment Harga Nol</th>
                         </TableHeader>
                         <RowTemplate>
@@ -284,6 +289,8 @@
     private List<StockCostReviewView> StockCostReview = new();
     private bool _isCheckingCost;
     private string _stockCostError;
+    private DateTime _stockCostStart;
+    private DateTime _stockCostEnd;
 
     // Cache untuk detail mutasi per ItemCode + range tanggal
     private Dictionary<string, List<IcStockCardView>> _detailCache = new();
@@ -342,13 +349,16 @@
         _isCheckingCost = true;
         _stockCostError = null;
         StockCostReview = new();
+        _stockCostStart = Tanggal1.Date;
+        _stockCostEnd = Tanggal2.Date;
         _shouldRender = true;
         StateHasChanged();
         await Task.Yield();
 
         try
         {
-            StockCostReview = await services.GetStockCostReviewAsync();
+            StockCostReview = await services.GetStockCostReviewAsync(_stockCostStart, _stockCostEnd);
+            _detailCache.Clear();
         }
         catch (Exception ex)
         {

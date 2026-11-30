@@ -24,7 +24,7 @@ namespace eSoft.LaporanStock.Services
     public interface ILaporanStockServices
     {
         List<IcStockCardView> CetakMutasi(DateTime Tanggal1, DateTime Tanggal2, string kodeBank);
-        Task<List<StockCostReviewView>> GetStockCostReviewAsync();
+        Task<List<StockCostReviewView>> GetStockCostReviewAsync(DateTime tanggalAwal, DateTime tanggalAkhir);
         Task prosesStock(IProgress<string> progress = null);
         Task ProsesSalesPiutang();
 
