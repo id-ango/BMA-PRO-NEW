@@ -3,10 +3,12 @@
 @using eSoft.Pembelian.Services
 @using eSoft.Order.Services
 @using eSoft.Hutang.Services
+@using Accounting.Services
 
 @inject IPurchaseServices service
 @inject IPayableServices serviceAP
 @inject IOrderPurchaseServices serviceOrder
+@inject PurchaseDateService purchaseDateService
 
 @implements IDisposable
 @inject NavigationManager navigationmanager
@@ -25,6 +27,10 @@
 <br />
 <br />
 
+@if (!string.IsNullOrEmpty(_dateSuccess))
+{
+    <div class="container-fluid"><div class="alert alert-success" role="status">@_dateSuccess</div></div>
+}
 
 <div class="container-fluid">
     <DataGridVerticalComponent Items="TransHeader" Context="transaksi" GetFilterableText="@(item =>$"{item.NoLpb} {item.NamaSup} {item.Keterangan}")">
@@ -85,6 +91,10 @@
 
 
             <td>
+                @if (transaksi.Kode == "82")
+                {
+                    <button type="button" class="btn btn-outline-primary" @onclick="() => BeginDateChange(transaksi)">Ubah Tanggal</button>
+                }
                 @if (string.IsNullOrEmpty(transaksi.NoPrj))
                 {
                     <button @onclick="() => OpenRubah(transaksi.IrTransHId)" class="btn btn-success">
@@ -112,6 +122,40 @@
 
 </div>
 
+@if (_dateReceipt != null)
+{
+    <div class="modal d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="dateChangeTitle" style="background: rgba(0,0,0,.5)">
+        <div class="modal-dialog" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="dateChangeTitle">Ubah Tanggal BPB</h5>
+                </div>
+                <div class="modal-body">
+                    <p>BPB: <strong>@_dateReceipt.NoLpb</strong><br />Tanggal lama: <strong>@_dateReceipt.Tanggal.ToString("dd/MM/yyyy")</strong></p>
+                    <label for="newReceiptDate" class="form-label">Tanggal baru</label>
+                    <InputDate id="newReceiptDate" class="form-control" @bind-Value="_newDate" disabled="@_savingDate" />
+                    <div class="alert alert-warning mt-3">
+                        Tanggal detail BPB, tanggal hutang, dan jatuh tempo akan mengikuti tanggal baru. Pastikan tanggal sesuai bukti dan periode telah disetujui. Perubahan ini tidak menghitung ulang Cost master atau jurnal.
+                        Pembayaran dan transaksi hutang terkait tidak diubah; periksa agar tanggalnya tidak mendahului tanggal BPB baru. Perubahan tanggal dapat memengaruhi periode laporan dan umur hutang.
+                        Jika jurnal pembelian sudah tersimpan, tanggal jurnal tetap seperti semula. Periksa jurnal dan laporan keuangan periode lama dan baru setelah perubahan.
+                    </div>
+                    @if (!string.IsNullOrEmpty(_dateError))
+                    {
+                        <div class="alert alert-danger" role="alert">@_dateError</div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" disabled="@_savingDate" @onclick="CancelDateChange">Batal</button>
+                    <button type="button" class="btn btn-primary" disabled="@_savingDate" @onclick="SaveDateChange">
+                        @if (_savingDate) { <span class="spinner-border spinner-border-sm" aria-hidden="true"></span> }
+                        Konfirmasi dan Simpan
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @if (DeleteDialogOpen)
 {
     <ModalDialogComponent Title="Are you sure?" Text=@textDelete OnClose="OnDeleteDialogClose"></ModalDialogComponent>
@@ -131,6 +175,11 @@
     private IrTransH _bankToDelete;
     private int? _editingTransId;
     private string _editingKeterangan = string.Empty;
+    private IrTransH _dateReceipt;
+    private DateTime? _newDate;
+    private string _dateError;
+    private string _dateSuccess;
+    private bool _savingDate;
 
     public string textAlert { get; set; } = "Transaction Already Posting";
     public string textDelete { get; set; } = "Do you want to delete this entry?";
@@ -143,6 +192,60 @@
         base.OnInitialized();
         LoadGet();
 
+    }
+
+    private void BeginDateChange(IrTransH trans)
+    {
+        _dateReceipt = trans;
+        _newDate = trans.Tanggal.Date;
+        _dateError = null;
+        _dateSuccess = null;
+    }
+
+    private void CancelDateChange()
+    {
+        _dateReceipt = null;
+        _dateError = null;
+    }
+
+    private async Task SaveDateChange()
+    {
+        if (_savingDate || _dateReceipt == null) return;
+        if (!_newDate.HasValue)
+        {
+            _dateError = "Pilih tanggal baru.";
+            return;
+        }
+
+        _savingDate = true;
+        _dateError = null;
+        await Task.Yield();
+        try
+        {
+            await purchaseDateService.ChangeDateAsync(_dateReceipt.IrTransHId, _dateReceipt.Tanggal, _newDate.Value);
+            _dateSuccess = $"Tanggal BPB {_dateReceipt.NoLpb}, detail, hutang, dan jatuh tempo berhasil diubah menjadi {_newDate.Value:dd/MM/yyyy}. Cost master dan jurnal tidak dihitung ulang.";
+            _dateReceipt = null;
+            try
+            {
+                LoadGet();
+            }
+            catch (Exception)
+            {
+                _dateSuccess += " Daftar gagal dimuat ulang; silakan refresh halaman.";
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            _dateError = ex.Message;
+        }
+        catch (Exception)
+        {
+            _dateError = "Perubahan tanggal gagal. Periksa koneksi atau hubungi administrator, lalu muat ulang daftar sebelum mencoba lagi.";
+        }
+        finally
+        {
+            _savingDate = false;
+        }
     }
 
     private void LoadGet()

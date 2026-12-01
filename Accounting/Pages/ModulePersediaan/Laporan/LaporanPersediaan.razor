@@ -156,6 +156,12 @@
                 perubahan harga pokok transaksi setelah adjustment. Hasil ini hanya untuk ditinjau;
                 tidak ada stok atau adjustment yang diubah.
             </div>
+            <div class="alert alert-warning">
+                Preview master hanya ilustrasi jika Cost master disamakan dengan Cost kartu pada periode tersebut,
+                bukan rekomendasi bahwa nilai kartu sudah benar. Keduanya harus direkonsiliasi terlebih dahulu,
+                termasuk transaksi setelah tanggal akhir. Perubahan master saja bukan adjustment biasa dan dapat
+                tertimpa oleh proses ulang. Dampak terhadap transaksi berikutnya dan akuntansi belum dihitung.
+            </div>
             @if (_isCheckingCost)
             {
                 <div class="alert alert-info" role="status">
@@ -189,6 +195,7 @@
                             <th>Cost Master</th>
                             <th>Cost Kartu</th>
                             <th>Selisih Master − Kartu</th>
+                            <th>Preview Master</th>
                             <th>Adjustment Harga Nol</th>
                         </TableHeader>
                         <RowTemplate>
@@ -204,6 +211,27 @@
                             <td class="text-end">@context.CostMaster.ToString("N4")</td>
                             <td class="text-end">@context.CostMutasi.ToString("N4")</td>
                             <td class="text-end">@context.SelisihCost.ToString("N4")</td>
+                            <td>
+                                @if (context.SelisihCost == 0)
+                                {
+                                    <span>Tidak ada selisih</span>
+                                }
+                                else
+                                {
+                                    <details>
+                                        <summary>Lihat ilustrasi</summary>
+                                        <div>Master sebelum: @context.CostMaster.ToString("N4")</div>
+                                        <div>Perubahan master saja: @((context.CostMutasi - context.CostMaster).ToString("N4"))</div>
+                                        <div>Master sesudah: @context.CostMutasi.ToString("N4")</div>
+                                        <div>Kartu tetap: @context.CostMutasi.ToString("N4")</div>
+                                        <small class="text-muted">Qty tidak berubah. Ini bukan adjustment dan tidak mengubah data.</small>
+                                        @if (context.QtyMaster != context.QtyMutasi)
+                                        {
+                                            <div class="text-warning">Qty master dan kartu berbeda; perlu ditinjau.</div>
+                                        }
+                                    </details>
+                                }
+                            </td>
                             <td>
                                 @if (context.AdjustmentTanpaHarga.Count == 0)
                                 {
@@ -221,7 +249,8 @@
                                                 @if (adjustment.HargaSimulasi.HasValue && adjustment.JumlahSimulasi.HasValue)
                                                 {
                                                     <span>Saldo sebelum tanggal: Qty @adjustment.QtySebelumnya.Value.ToString("N4"), Cost @adjustment.CostSebelumnya.Value.ToString("N4")</span><br />
-                                                    <span>Harga simulasi: @adjustment.HargaSimulasi.Value.ToString("N4"); nilai simulasi: @adjustment.JumlahSimulasi.Value.ToString("N4")</span>
+                                                    <span>Harga simulasi: @adjustment.HargaSimulasi.Value.ToString("N4"); nilai simulasi: @adjustment.JumlahSimulasi.Value.ToString("N4")</span><br />
+                                                    <span>Perubahan nilai baris: @((adjustment.JumlahSimulasi.Value - adjustment.Jumlah).ToString("N4"))</span>
                                                 }
                                                 else
                                                 {

@@ -115,8 +115,7 @@ namespace eSoft.LaporanStock.Services
 
             var purchases = await (from h in _contextIR.IrTransHs.AsNoTracking()
                                    join d in _contextIR.IrTransDs.AsNoTracking() on h.IrTransHId equals d.IrTransHId
-                                   where d.ItemCode != null && h.Tanggal.Date >= tanggalAwal && h.Tanggal.Date <= tanggalAkhir
-                                       && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
+                                   where d.ItemCode != null && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
                                    group d by new { d.ItemCode, h.Kode } into g
                                    select new { g.Key.ItemCode, g.Key.Kode, Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.JumDpp) })
                 .ToListAsync();
@@ -133,7 +132,6 @@ namespace eSoft.LaporanStock.Services
             var inventory = await (from h in _context.IcTransHs.AsNoTracking()
                                    join d in _context.IcTransDs.AsNoTracking() on h.IcTransHId equals d.IcTransHId
                                    where d.ItemCode != null && (h.Kode == "81" || h.Kode == "72")
-                                       && h.Tanggal.Date >= tanggalAwal && h.Tanggal.Date <= tanggalAkhir
                                        && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
                                    group d by d.ItemCode into g
                                    select new { ItemCode = g.Key, Qty = g.Sum(x => x.QtyShp), Cost = g.Sum(x => x.Jumlah) })
@@ -150,8 +148,7 @@ namespace eSoft.LaporanStock.Services
 
             var sales = await (from h in _contextOE.OeTransHs.AsNoTracking()
                                join d in _contextOE.OeTransDs.AsNoTracking() on h.OeTransHId equals d.OeTransHId
-                               where d.ItemCode != null && h.Tanggal.Date >= tanggalAwal && h.Tanggal.Date <= tanggalAkhir
-                                   && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
+                               where d.ItemCode != null && d.Tanggal.Date >= tanggalAwal && d.Tanggal.Date <= tanggalAkhir
                                group d by new { d.ItemCode, h.Kode } into g
                                select new { g.Key.ItemCode, g.Key.Kode, Qty = g.Sum(x => x.Qty), Cost = g.Sum(x => x.Cost) })
                 .ToListAsync();
@@ -346,10 +343,8 @@ namespace eSoft.LaporanStock.Services
             }
                 );
 
-            // Optimization: Filter by ItemCode BEFORE Include to reduce in-memory data
             transHIR = _contextIR.IrTransHs
-                .Include(p => p.IrTransDs)
-                .Where(x => x.Tanggal.Date >= Tanggal1.Date && x.Tanggal.Date <= Tanggal2.Date)
+                .Where(x => x.IrTransDs.Any(d => d.ItemCode == kodeBank && d.Tanggal.Date >= Tanggal1.Date && d.Tanggal.Date <= Tanggal2.Date))
                 .AsNoTracking()
                 .ToList();
             transDIR = _contextIR.IrTransDs
@@ -377,8 +372,7 @@ namespace eSoft.LaporanStock.Services
             }
 
             transHIC = _context.IcTransHs
-                .Include(p => p.IcTransDs)
-                .Where(x => (x.Tanggal.Date >= Tanggal1.Date && x.Tanggal.Date <= Tanggal2.Date) && (x.Kode == "81" || x.Kode == "72"))
+                .Where(x => (x.Kode == "81" || x.Kode == "72") && x.IcTransDs.Any(d => d.ItemCode == kodeBank && d.Tanggal.Date >= Tanggal1.Date && d.Tanggal.Date <= Tanggal2.Date))
                 .AsNoTracking()
                 .ToList();
             transDIC = _context.IcTransDs
@@ -406,8 +400,7 @@ namespace eSoft.LaporanStock.Services
             }
 
             transHOE = _contextOE.OeTransHs
-                .Include(p => p.OeTransDs)
-                .Where(x => x.Tanggal.Date >= Tanggal1.Date && x.Tanggal.Date <= Tanggal2.Date)
+                .Where(x => x.OeTransDs.Any(d => d.ItemCode == kodeBank && d.Tanggal.Date >= Tanggal1.Date && d.Tanggal.Date <= Tanggal2.Date))
                 .AsNoTracking()
                 .ToList();
             transDOE = _contextOE.OeTransDs
@@ -457,206 +450,70 @@ namespace eSoft.LaporanStock.Services
 
         private IcItemView prosesStockAwal(DateTime Tanggal1, DateTime Tanggal2, string kodeBank)
         {
-
             IcItem MasterStock = _context.IcItems.Where(x => x.ItemCode == kodeBank).FirstOrDefault();
-            //  List<IcAltItem> AltStock = _context.IcAltItems.ToList();
-            List<OeTransD> TransJual = new List<OeTransD>();
-            List<IrTransD> TransBeli = new List<IrTransD>();
-            List<IcTransD> TransIC = new List<IcTransD>();
-            List<IcStockCardView> TransAwal = new List<IcStockCardView>();
-
-
-
-            TransJual = _contextOE.OeTransDs.Where(x => x.ItemCode == kodeBank && x.Tanggal.Date < Tanggal1.Date)
-                .ToList();
-            TransBeli = _contextIR.IrTransDs.Where(x => x.ItemCode == kodeBank && x.Tanggal.Date < Tanggal1.Date)
-               .ToList();
-            TransIC = _context.IcTransDs.Where(x => x.ItemCode == kodeBank && x.Tanggal.Date < Tanggal1.Date)
-               .ToList();
-
-            if (TransBeli != null)
-            {
-                foreach (var trans in TransBeli)
-                {
-                    TransAwal.Add(new IcStockCardView()
-                    {
-                        Tanggal = trans.Tanggal,
-                        Kode = trans.Kode,
-                        ItemCode = trans.ItemCode,
-                        Dokumen = trans.NoLpb,
-                        Qty = trans.Qty,
-                        Jumlah = trans.JumDpp,
-                        Lokasi = trans.Lokasi,
-                        IcCardId = trans.IrTransDId
-
-                    });
-                }
-            }
-
-            if (TransIC != null)
-            {
-                foreach (var trans in TransIC)
-                {
-                    TransAwal.Add(new IcStockCardView()
-                    {
-                        Tanggal = trans.Tanggal,
-                        Kode = trans.Kode,
-                        ItemCode = trans.ItemCode,
-                        Dokumen = trans.NoFaktur,
-                        Qty = trans.QtyShp,
-                        Jumlah = trans.Jumlah,
-                        Lokasi = trans.Lokasi,
-                        Lokasi2 = trans.Lokasi2,
-                        IcCardId = trans.IcTransDId
-
-                    });
-                }
-            }
-
-            if (TransJual != null)
-            {
-                foreach (var trans in TransJual)
-                {
-                    TransAwal.Add(new IcStockCardView()
-                    {
-                        Tanggal = trans.Tanggal,
-                        Kode = trans.Kode,
-                        ItemCode = trans.ItemCode,
-                        Dokumen = trans.NoLpb,
-                        Qty = trans.Qty,
-                        HrgJual = trans.Harga,
-                        Jumlah = trans.Jumlah,
-                        Lokasi = trans.Lokasi,
-                        IcCardId = trans.OeTransDId
-
-                    });
-                }
-            }
-
-            return HitungSaldoAwalKartu(MasterStock, TransAwal);
+            var movements = GetOpeningPurchaseMovements(Tanggal1, kodeBank).ToList();
+            movements.AddRange(GetOpeningInventoryMovements(Tanggal1, kodeBank).ToList());
+            movements.AddRange(GetOpeningSalesMovements(Tanggal1, kodeBank).ToList());
+            return HitungSaldoAwalKartu(MasterStock, movements);
         }
 
         private static IcItemView HitungSaldoAwalKartu(IcItem MasterStock, List<IcStockCardView> TransAwal)
         {
-            IcItemView Awalitem = new();
-            Awalitem.ItemCode = MasterStock.ItemCode;
-            Awalitem.SaldoAwal = MasterStock.SaldoAwal;
-            Awalitem.CostAwal = MasterStock.CostAwal;
-            Awalitem.Harga = MasterStock.Harga;
-            Awalitem.JnsBrng = (jnsBrng)MasterStock.JnsBrng;
-
-            Awalitem.Qty = 0;
-            Awalitem.Cost = 0;
-
-            Awalitem.Qty = Awalitem.SaldoAwal;
-            Awalitem.Cost = Awalitem.CostAwal;
-            Awalitem.HrgNetto = (Awalitem.SaldoAwal != 0 ? Awalitem.CostAwal / Awalitem.SaldoAwal : Awalitem.Harga);
-
-            foreach (var trans in TransAwal.OrderBy(x => x.Tanggal).ToList())
+            var Awalitem = new IcItemView
             {
-
-
-                if (Awalitem.JnsBrng == jnsBrng.Stock)
-                {
-
-                    //if ((trans.Tanggal > item.TglPost || item.TglPost == null) && trans.Tanggal <= DateTime.Today.Date)
-                    //{
-                    switch (trans.Kode)
-                    {
-                        case "81":
-                            Awalitem.Cost += trans.Jumlah;
-                            Awalitem.Qty += trans.Qty;
-                            Awalitem.HrgNetto = (Awalitem.Qty != 0 ? (Awalitem.Cost / Awalitem.Qty) : Awalitem.Harga);
-
-                            break;
-
-                        case "82":
-                            Awalitem.Cost += trans.Jumlah;
-                            Awalitem.Qty += trans.Qty;
-                            Awalitem.HrgNetto = (Awalitem.Qty != 0 ? (Awalitem.Cost / Awalitem.Qty) : Awalitem.Harga);
-
-                            break;
-
-                        case "83":
-                            Awalitem.Cost -= trans.Jumlah;
-                            Awalitem.Qty -= trans.Qty;
-                            Awalitem.HrgNetto = (Awalitem.Qty != 0 ? (Awalitem.Cost / Awalitem.Qty) : Awalitem.Harga);
-
-                            break;
-
-                        case "90":
-
-                            break;
-
-                        case "94":
-                            //   trans.Jumlah = item.HrgNetto * trans.Qty;
-                            //    trans.Harga = item.HrgNetto;
-                            Awalitem.Cost -= Awalitem.HrgNetto * trans.Qty;
-                            Awalitem.Qty -= trans.Qty;
-                            if (Awalitem.HrgJual < trans.HrgJual)
-                            {
-                                Awalitem.HrgJual = trans.HrgJual;
-                            }
-                            ;
-                            if (Awalitem.Qty < 0)
-                                Awalitem.Cost = 0;
-                            //  item.HrgNetto = (item.Qty != 0 ? (item.Cost / item.Qty) : item.Harga);
-                            //    TransJual.Find(x => x.OeTransDId == trans.IcCardId).Cost = trans.Jumlah;
-                            //    TransJual.Find(x => x.OeTransDId == trans.IcCardId).HrgCost = trans.Harga;
-
-
-                            break;
-
-                        case "95":
-                            //     trans.Jumlah = item.HrgNetto * trans.Qty;
-
-                            //  trans.Harga = item.HrgNetto;
-                            Awalitem.Cost += Awalitem.HrgNetto * trans.Qty;
-                            Awalitem.Qty += trans.Qty;
-                            //if (item.Qty < 0)
-                            //    item.Cost = 0;
-                            Awalitem.HrgNetto = (Awalitem.Qty != 0 ? (Awalitem.Cost / Awalitem.Qty) : Awalitem.Harga);
-                            //    trans.Harga = item.HrgNetto;
-                            //    TransJual.Find(x => x.OeTransDId == trans.IcCardId).Cost = trans.Jumlah;
-                            //    TransJual.Find(x => x.OeTransDId == trans.IcCardId).HrgCost = trans.Harga;
-
-
-                            break;
-                    }
-                    //   }
-
-                }
-                //   _context.Update(item);
-            }
-
+                ItemCode = MasterStock.ItemCode,
+                SaldoAwal = MasterStock.SaldoAwal,
+                CostAwal = MasterStock.CostAwal,
+                Harga = MasterStock.Harga,
+                JnsBrng = (jnsBrng)MasterStock.JnsBrng,
+                Qty = MasterStock.SaldoAwal + TransAwal.Sum(x => x.Qty),
+                Cost = MasterStock.CostAwal + TransAwal.Sum(x => x.Cost)
+            };
+            Awalitem.HrgNetto = Awalitem.Qty != 0 ? Awalitem.Cost / Awalitem.Qty : Awalitem.Harga;
 
             return Awalitem;
+        }
 
+        private IQueryable<IcStockCardView> GetOpeningPurchaseMovements(DateTime tanggalAwal, string itemCode = null)
+        {
+            return from h in _contextIR.IrTransHs.AsNoTracking()
+                   join d in _contextIR.IrTransDs.AsNoTracking() on h.IrTransHId equals d.IrTransHId
+                   where d.ItemCode != null && (itemCode == null || d.ItemCode == itemCode) && d.Tanggal.Date < tanggalAwal.Date
+                   select new IcStockCardView
+                   {
+                       ItemCode = d.ItemCode,
+                       Qty = h.Kode == "82" ? d.Qty : -d.Qty,
+                       Cost = d.JumDpp
+                   };
+        }
+
+        private IQueryable<IcStockCardView> GetOpeningInventoryMovements(DateTime tanggalAwal, string itemCode = null)
+        {
+            return from h in _context.IcTransHs.AsNoTracking()
+                   join d in _context.IcTransDs.AsNoTracking() on h.IcTransHId equals d.IcTransHId
+                   where d.ItemCode != null && (itemCode == null || d.ItemCode == itemCode)
+                       && d.Tanggal.Date < tanggalAwal.Date && (h.Kode == "81" || h.Kode == "72")
+                   select new IcStockCardView { ItemCode = d.ItemCode, Qty = d.QtyShp, Cost = d.Jumlah };
+        }
+
+        private IQueryable<IcStockCardView> GetOpeningSalesMovements(DateTime tanggalAwal, string itemCode = null)
+        {
+            return from h in _contextOE.OeTransHs.AsNoTracking()
+                   join d in _contextOE.OeTransDs.AsNoTracking() on h.OeTransHId equals d.OeTransHId
+                   where d.ItemCode != null && (itemCode == null || d.ItemCode == itemCode) && d.Tanggal.Date < tanggalAwal.Date
+                   select new IcStockCardView
+                   {
+                       ItemCode = d.ItemCode,
+                       Qty = h.Kode == "94" ? -d.Qty : d.Qty,
+                       Cost = h.Kode == "94" ? -d.Cost : d.Cost
+                   };
         }
 
         private async Task<Dictionary<string, IcItemView>> GetOpeningStockCardsAsync(List<IcItem> masterItems, DateTime tanggalAwal)
         {
-            var purchases = await _contextIR.IrTransDs.AsNoTracking()
-                .Where(x => x.ItemCode != null && x.Tanggal.Date < tanggalAwal.Date)
-                .Select(x => new IcStockCardView
-                {
-                    Tanggal = x.Tanggal, Kode = x.Kode, ItemCode = x.ItemCode,
-                    Qty = x.Qty, Jumlah = x.JumDpp, HrgJual = 0
-                }).ToListAsync();
-            var inventory = await _context.IcTransDs.AsNoTracking()
-                .Where(x => x.ItemCode != null && x.Tanggal.Date < tanggalAwal.Date)
-                .Select(x => new IcStockCardView
-                {
-                    Tanggal = x.Tanggal, Kode = x.Kode, ItemCode = x.ItemCode,
-                    Qty = x.QtyShp, Jumlah = x.Jumlah, HrgJual = 0
-                }).ToListAsync();
-            var sales = await _contextOE.OeTransDs.AsNoTracking()
-                .Where(x => x.ItemCode != null && x.Tanggal.Date < tanggalAwal.Date)
-                .Select(x => new IcStockCardView
-                {
-                    Tanggal = x.Tanggal, Kode = x.Kode, ItemCode = x.ItemCode,
-                    Qty = x.Qty, Jumlah = x.Jumlah, HrgJual = x.Harga
-                }).ToListAsync();
+            var purchases = await GetOpeningPurchaseMovements(tanggalAwal).ToListAsync();
+            var inventory = await GetOpeningInventoryMovements(tanggalAwal).ToListAsync();
+            var sales = await GetOpeningSalesMovements(tanggalAwal).ToListAsync();
 
             var history = purchases.Concat(inventory).Concat(sales)
                 .ToLookup(x => x.ItemCode, StringComparer.OrdinalIgnoreCase);

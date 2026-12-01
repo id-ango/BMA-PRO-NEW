@@ -45,6 +45,19 @@
     margin: 2px;
 }
 
+.stock-photo-viewer {
+    height: 60vh;
+    overflow: auto;
+    text-align: center;
+}
+
+.stock-photo-image {
+    height: auto;
+    object-fit: contain;
+    display: block;
+    margin: 0 auto;
+}
+
 .stock-history-modal {
     background: rgba(0, 0, 0, 0.5);
 }

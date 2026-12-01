@@ -131,6 +131,10 @@ else
                                 </td>
                                 <td class="col-name" title="@item.Keterangan">
                                     @item.NamaItem
+                                    @if (!string.IsNullOrWhiteSpace(item.Foto))
+                                    {
+                                        <button type="button" class="dontprint btn btn-outline-secondary btn-sm stock-detail-button" title="Lihat foto item" aria-label="Lihat foto @item.ItemCode" @onclick="@(() => OpenItemPhoto(item))"><span class="oi oi-image" aria-hidden="true"></span> Foto</button>
+                                    }
                                 </td>
                                         <td class="col-unit">@item.Satuan</td>
                                         <td class="col-qty @item.QtyClass">
@@ -184,6 +188,32 @@ else
     <div style="margin-top: 20px;">
         <p id="print-date" class="print-date">Tanggal cetak: @DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss")</p>
         <p>&nbsp;</p>
+    </div>
+}
+
+@if (_photoItem != null)
+{
+    <div class="modal fade show stock-history-modal dontprint" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="stock-photo-title" style="display:block">
+        <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title" id="stock-photo-title">Foto Item</h5>
+                        <small class="text-muted">@_photoItem.ItemCode — @_photoItem.NamaItem</small>
+                    </div>
+                    <button type="button" class="btn-close" aria-label="Tutup" @onclick="CloseItemPhoto"></button>
+                </div>
+                <div class="modal-body stock-photo-viewer">
+                    <img src="@_photoItem.Foto" alt="Foto @_photoItem.NamaItem" class="stock-photo-image" style="width: @(_photoZoom)%; max-height: @(60 * _photoZoom / 100)vh;" />
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" disabled="@(_photoZoom <= 50)" @onclick="ZoomOutPhoto" aria-label="Perkecil foto">−</button>
+                    <span>@_photoZoom%</span>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@(_photoZoom >= 300)" @onclick="ZoomInPhoto" aria-label="Perbesar foto">+</button>
+                    <button type="button" class="btn btn-secondary" @onclick="CloseItemPhoto">Tutup</button>
+                </div>
+            </div>
+        </div>
     </div>
 }
 
@@ -301,6 +331,8 @@ else
     private string _qtyFilter = "";
     private List<IcStockCardView> _allStock = new List<IcStockCardView>();
     private IcStockCardView _historyItem;
+    private IcStockCardView _photoItem;
+    private int _photoZoom = 100;
     private List<IcStockCardView> _stockHistory = new List<IcStockCardView>();
     private DateTime _historyFrom = new DateTime(DateTime.Today.Year, 1, 1);
     private DateTime _historyTo = DateTime.Today;
@@ -479,6 +511,31 @@ else
         _shouldRender = true;
         StateHasChanged();
         _shouldRender = false;
+    }
+
+    private void OpenItemPhoto(IcStockCardView item)
+    {
+        _photoItem = item;
+        _photoZoom = 100;
+        _shouldRender = true;
+    }
+
+    private void CloseItemPhoto()
+    {
+        _photoItem = null;
+        _shouldRender = true;
+    }
+
+    private void ZoomOutPhoto()
+    {
+        _photoZoom = Math.Max(50, _photoZoom - 25);
+        _shouldRender = true;
+    }
+
+    private void ZoomInPhoto()
+    {
+        _photoZoom = Math.Min(300, _photoZoom + 25);
+        _shouldRender = true;
     }
 
     private async Task OpenStockHistory(IcStockCardView item)
