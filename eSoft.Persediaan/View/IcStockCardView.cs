@@ -65,6 +65,9 @@ namespace eSoft.Persediaan.View
         public decimal Jumlah { get; set; }
         [Column(TypeName = "decimal(18,4)")]
         public decimal CostJumlah { get; set; }
+        public int? IcTransDId { get; set; }
+        public decimal? HargaRataSebelum { get; set; }
+        public bool UrutanTanggalTidakPasti { get; set; }
 
         [Column(TypeName = "decimal(18,4)")]
         public decimal HrgJual { get; set; }

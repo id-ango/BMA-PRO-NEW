@@ -14,7 +14,7 @@
 - On the TransOrderBeli page, use the term PO (Purchase Order) instead of SO (Sales Order); the term SO should only be used for TransOrderJual.
 - On LaporanCurrentStock, remove the message 'Tidak ada data stok untuk ditampilkan' that appears in the item row, display the card button as an icon, and place a magnifying glass icon for PO/SO details in each column like in LaporanCurrentStockGroup.
 - In PO planning, compare needs with upcoming customer SOs and existing POs; do not rely solely on sales history. Users do not want to select POs manually; consider all existing SOs and POs to prevent over-purchasing.
-- For LaporanPersediaan, distinguish master Cost from IcItem.Cost and stock-card Cost derived from opening balances and transaction details; comparisons should not treat them as the same source.
+- For LaporanPersediaan, distinguish master Cost from IcItem.Cost and stock-card Cost derived from opening balances and transaction details; comparisons should not treat them as the same source. For price adjustments in Laporan Persediaan, use the average card balance just before the adjustment (total balance value divided by quantity balance), not the average figure before the previous transaction.
 
 ## Inventory Analysis Guidelines
 - When classifying inventory analysis status, do not label an item as Risiko Over Stock solely because PO quantity exceeds current stock; consider current stock age/last-out movement and a defined demand or coverage threshold. A recent last-out date such as 38 days should not be treated as dead/overstock without additional evidence.

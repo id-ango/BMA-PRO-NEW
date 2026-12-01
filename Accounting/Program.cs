@@ -65,6 +65,7 @@ builder.Services.Configure<AuditOptions>(builder.Configuration.GetSection("Audit
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<AuditSaveChangesInterceptor>();
 builder.Services.AddScoped<PurchaseDateService>();
+builder.Services.AddScoped<StockAdjustmentCorrectionService>();
 builder.Services.AddScoped<AuditCookieEvents>();
 builder.Services.AddSingleton<BmaReadOnlyContextFactory>();
 builder.Services.AddScoped<HasilToolCollector>();

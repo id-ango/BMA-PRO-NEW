@@ -14,6 +14,7 @@
 
 
 <div class="container">
+    <div class="alert alert-info">Harga usulan berasal dari Cost dan Qty master saat ini, bukan saldo kartu pada tanggal adjustment. Periksa kembali terutama untuk adjustment bertanggal lampau.</div>
     <EditForm Model="@Transh" OnValidSubmit="@HandleValidSubmit">
         <DataAnnotationsValidator />
         <ValidationSummary />
@@ -85,9 +86,13 @@
 
 @if (IsVisible)
 {
-    <ModalPersediaanComponent SrcCode="srccode" OnClose="OnVisibleClose" OnDetail="OnDetailTrans" isEdit="IsEdit" DetailRubah="Transd" Location="banks"></ModalPersediaanComponent>
+    <ModalPersediaanComponent SrcCode="srccode" OnClose="OnVisibleClose" OnDetail="OnDetailTrans" isEdit="IsEdit" DetailRubah="Transd" Location="banks" SuggestAdjustmentCost="true"></ModalPersediaanComponent>
 }
 
+@if (_confirmZeroValue)
+{
+    <ModalDialogComponent Title="Konfirmasi adjustment tanpa nilai" Text="@_zeroValueMessage" OnClose="OnZeroValueConfirm"></ModalDialogComponent>
+}
 
 @if (DialogOpen)
 {
@@ -139,6 +144,9 @@
 
     public string Testing { get; set; }
     private bool DialogOpen { get; set; }
+    private bool _confirmZeroValue;
+    private string _zeroValueMessage;
+    private bool _saving;
     public bool IsVisible { get; set; }
     public bool IsKurs { get; set; }
     public bool IsEdit { get; set; }
@@ -175,7 +183,30 @@
 
     private void HandleValidSubmit()
     {
+        if (_saving) return;
+        var zeroValueLines = Transh.IcTransDs.Where(x => x.QtyShp != 0 && (x.Harga == 0 || x.Jumlah == 0)).ToList();
+        if (zeroValueLines.Count > 0)
+        {
+            _zeroValueMessage = $"Item {string.Join(", ", zeroValueLines.Select(x => x.ItemCode).Distinct())} memiliki harga atau jumlah nol. Qty akan berubah; jika jumlah nol, nilai stok tidak berubah. Pastikan pilihan ini benar. Lanjutkan penyimpanan?";
+            _confirmZeroValue = true;
+            return;
+        }
+        SaveAdjustment();
+    }
 
+    private void OnZeroValueConfirm(bool accepted)
+    {
+        _confirmZeroValue = false;
+        if (accepted)
+            SaveAdjustment();
+    }
+
+    private void SaveAdjustment()
+    {
+        if (_saving) return;
+        _saving = true;
+        try
+        {
         var newEdit = service.AddTransH(Transh);
         if (newEdit != null)
         {
@@ -184,8 +215,11 @@
             navigationmanager.NavigateTo("/ModulePersediaan/TransAdjustment", false);
             //  navigationmanager.NavigateTo($"/PrintBuktiBayar/{id}");
         }
-
-
+        }
+        finally
+        {
+            _saving = false;
+        }
     }
 
     private void OnDetailTrans(IcTransDView transD)

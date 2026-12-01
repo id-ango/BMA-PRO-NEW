@@ -16,7 +16,7 @@
                         <div class="modal-form-group modal-form-group-wide">
                             <label class="form-label">Item</label>
                             <div class="modal-inline-actions">
-                                <InputSelect class="form-select" @bind-Value="Detail.ItemCode">
+                                <InputSelect class="form-select" @bind-Value="Detail.ItemCode" @bind-Value:after="ItemChanged">
                                     <option value="">---Select Item Code---</option>
                                     @foreach (var item in SrcCode)
                                     {
@@ -30,12 +30,16 @@
 
                         <div class="modal-form-group">
                             <label class="form-label">Qty</label>
-                            <InputNumber class="form-control" @bind-Value="@Detail.QtyShp"></InputNumber>
+                            <InputNumber class="form-control" @bind-Value="@Detail.QtyShp" @bind-Value:after="QtyChanged"></InputNumber>
                         </div>
 
                         <div class="modal-form-group">
                             <label class="form-label">Cost</label>
-                            <InputNumber class="form-control" @bind-Value="@Detail.Harga" @onfocusout="UbahJumlah"></InputNumber>
+                            <InputNumber class="form-control" @bind-Value="@Detail.Harga" @bind-Value:after="HargaChanged" @onfocusout="UbahJumlahOnFocusOut"></InputNumber>
+                            @if (SuggestAdjustmentCost && !string.IsNullOrEmpty(_costMessage))
+                            {
+                                <small class="text-muted">@_costMessage</small>
+                            }
                         </div>
 
                         <div class="modal-form-group">
@@ -112,7 +116,12 @@
     [Parameter]
     public bool isEdit { get; set; }
 
+    [Parameter]
+    public bool SuggestAdjustmentCost { get; set; }
+
     public IcTransDView Detail = new IcTransDView();
+    private string _costMessage;
+    private string _selectedItemCode;
 
     public bool SearchOpen { get; set; }
 
@@ -122,7 +131,46 @@
         if (isEdit)
         {
             Detail = DetailRubah;
+            _selectedItemCode = Detail.ItemCode;
         }
+    }
+
+    private void UbahJumlahOnFocusOut()
+    {
+        if (!SuggestAdjustmentCost)
+            UbahJumlah();
+    }
+
+    private void QtyChanged()
+    {
+        if (SuggestAdjustmentCost)
+            UbahJumlah();
+    }
+
+    private void HargaChanged()
+    {
+        if (SuggestAdjustmentCost)
+            UbahJumlah();
+    }
+
+    private void ItemChanged()
+    {
+        if (!SuggestAdjustmentCost || string.Equals(_selectedItemCode, Detail.ItemCode, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _selectedItemCode = Detail.ItemCode;
+        var item = SrcCode?.FirstOrDefault(x => string.Equals(x.ItemCode, Detail.ItemCode, StringComparison.OrdinalIgnoreCase));
+        Detail.Harga = 0;
+        if (item != null && item.JnsBrng == (int)jnsBrng.Stock && item.CostMethod == (int)costMethod.Moving_Avg && item.Qty > 0 && item.Cost > 0)
+        {
+            Detail.Harga = decimal.Round(item.Cost / item.Qty, 4, MidpointRounding.AwayFromZero);
+            _costMessage = $"Usulan Cost master / Qty master: {Detail.Harga:N4}. Periksa nilai ini; bukan nilai kartu pada tanggal adjustment.";
+        }
+        else
+        {
+            _costMessage = "Harga tidak dapat diusulkan dari saldo master. Periksa dan isi harga secara manual.";
+        }
+        UbahJumlah();
     }
 
     private Task ModalOk()
@@ -148,6 +196,7 @@
         if (!string.IsNullOrEmpty(textSearch))
         {
             Detail.ItemCode = textSearch;
+            ItemChanged();
         }
 
         SearchOpen = false;

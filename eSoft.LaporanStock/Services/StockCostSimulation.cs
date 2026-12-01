@@ -25,7 +25,7 @@ namespace eSoft.LaporanStock.Services
             var adjustments = item.AdjustmentTanpaHarga.OrderBy(x => x.Tanggal.Date).ToList();
             var qty = item.QtyAwal;
             var cost = item.CostAwal;
-            var hasUncertainHistory = qty < 0 || (qty == 0 && cost != 0);
+            var hasUncertainHistory = qty < 0 || cost < 0 || (qty == 0 && cost != 0);
             var dayIndex = 0;
 
             foreach (var adjustment in adjustments)
@@ -37,7 +37,7 @@ namespace eSoft.LaporanStock.Services
                     qty += day.Sum(x => x.Qty);
                     cost += day.Sum(x => x.Cost);
                     hasUncertainHistory |= day.Any(x => x.TanggalTidakSesuai || x.KodeTidakDidukung || x.AdjustmentTanpaHarga)
-                        || qty < 0 || (qty == 0 && cost != 0);
+                        || qty < 0 || cost < 0 || (qty == 0 && cost != 0);
                 }
 
                 adjustment.QtySebelumnya = qty;
@@ -52,7 +52,9 @@ namespace eSoft.LaporanStock.Services
                     adjustment.AlasanTinjau = "Item bukan stok dengan metode moving average saat ini.";
                 else if (hasUncertainHistory)
                     adjustment.AlasanTinjau = "Riwayat sebelumnya perlu direkonsiliasi sebelum menghitung harga.";
-                else if (sameDay == null || sameDay.Sum(x => x.Count) != 1 || sameDay.Any(x => x.TanggalTidakSesuai || x.KodeTidakDidukung))
+                else if (sameDay == null || sameDay.Sum(x => x.Count) != 1 ||
+                    sameDay.Any(x => x.TanggalTidakSesuai || x.KodeTidakDidukung || !x.AdjustmentTanpaHarga) ||
+                    sameDay.Sum(x => x.Qty) != adjustment.Qty || sameDay.Sum(x => x.Cost) != adjustment.Jumlah)
                     adjustment.AlasanTinjau = "Urutan mutasi pada tanggal adjustment tidak dapat dipastikan.";
                 else if (qty <= 0 || cost <= 0)
                     adjustment.AlasanTinjau = "Qty atau Cost sebelumnya tidak positif; harga pokok tidak dapat dipastikan.";
@@ -68,6 +70,10 @@ namespace eSoft.LaporanStock.Services
                         adjustment.HargaSimulasi = harga;
                         adjustment.JumlahSimulasi = decimal.Round(adjustment.Qty * harga, 4, MidpointRounding.AwayFromZero);
                         adjustment.AlasanTinjau = null;
+                        qty += adjustment.Qty;
+                        cost += adjustment.JumlahSimulasi.Value;
+                        hasUncertainHistory |= cost < 0 || (qty == 0 && cost != 0);
+                        dayIndex++;
                     }
                 }
             }

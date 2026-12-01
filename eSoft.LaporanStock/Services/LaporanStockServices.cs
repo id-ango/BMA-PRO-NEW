@@ -228,7 +228,7 @@ namespace eSoft.LaporanStock.Services
                 {
                     var sign = movement.Kode == "83" ? -1 : 1;
                     AddMovement(movement.ItemCode, movement.DetailDate, movement.HeaderDate, sign * movement.Qty,
-                        sign * movement.Cost, movement.Count, movement.Kode != "82" && movement.Kode != "83", false);
+                        movement.Cost, movement.Count, movement.Kode != "82" && movement.Kode != "83", false);
                 }
 
                 var inventory = await (from h in _context.IcTransHs.AsNoTracking()
@@ -334,7 +334,7 @@ namespace eSoft.LaporanStock.Services
             Transaksi.Add(new IcStockCardView
             {
                 ItemCode = kodeBank,
-                Tanggal = Tanggal1,
+                Tanggal = Tanggal1.Date,
                 Keterangan = "Saldo Awal",
                 Qty = IcSldAwal.Qty,
                 Cost = IcSldAwal.Cost,
@@ -393,7 +393,8 @@ namespace eSoft.LaporanStock.Services
                                     Dokumen = e.NoFaktur,
                                     Qty = f.QtyShp,
                                     Cost = f.Jumlah,
-                                    HrgCost = f.Harga
+                                    HrgCost = f.Harga,
+                                    IcTransDId = f.IcTransDId
                                 }).ToList();
 
                 Transaksi.AddRange(Rincian2);
@@ -434,6 +435,15 @@ namespace eSoft.LaporanStock.Services
 
             var Transaksi3 = Transaksi.Select(i => { SaldoAwal += i.Qty; i.Jumlah = SaldoAwal; return i; }).ToList();
             var Transaksi4 = Transaksi3.Select(i => { CostAwal += i.Cost; i.CostJumlah = CostAwal; return i; }).ToList();
+            var countsByDate = Transaksi4.Skip(1).GroupBy(x => x.Tanggal.Date).ToDictionary(x => x.Key, x => x.Count());
+            foreach (var row in Transaksi4.Skip(1))
+            {
+                var previousQty = row.Jumlah - row.Qty;
+                var previousCost = row.CostJumlah - row.Cost;
+                row.UrutanTanggalTidakPasti = countsByDate[row.Tanggal.Date] > 1;
+                if (previousQty > 0 && previousCost > 0)
+                    row.HargaRataSebelum = decimal.Round(previousCost / previousQty, 4, MidpointRounding.AwayFromZero);
+            }
             //foreach (var trans in Transaksi)
             //{
             //    SaldoAwal = SaldoAwal + trans.Qty;

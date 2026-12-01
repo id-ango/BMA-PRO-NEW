@@ -24,12 +24,18 @@
 @inject ISalesServices   serviceOE
 @inject IPurchaseServices   serviceIR
 @inject ILaporanStockServices  services
+@inject StockAdjustmentCorrectionService adjustmentCorrection
 
 @inject NavigationManager navigationmanager
 
 <link rel="stylesheet" href="css/laporan-persediaan.css" />
 
 <h3>Laporan Persediaan</h3>
+
+@if (!string.IsNullOrEmpty(_correctionSuccess))
+{
+    <div class="alert alert-success" role="status">@_correctionSuccess</div>
+}
 
 <!-- Date Range & Display Buttons Section -->
 <div class="card card-default mb-3">
@@ -105,7 +111,7 @@
         </div>
         @if (DetailOpen)
         {
-            <ModalSearchComponent OnClose="OnSearchClose" Items="TransDetail" Context="transaksi2" GetFilterableText="@(item => $"{item.ItemCode} {item.Keterangan} {item.Dokumen} ")">
+            <ModalSearchComponent Title="@(_correctionSuccess ?? "SEARCH")" OnClose="OnSearchClose" Items="TransDetail" Context="transaksi2" GetFilterableText="@(item => $"{item.ItemCode} {item.Keterangan} {item.Dokumen} ")">
                 <TableHeader>
                     <th class="modal-table-col-dokumen">Dokumen</th>
                     <th class="modal-table-col-keterangan">Keterangan</th>
@@ -123,7 +129,21 @@
                     </td>
                     <td class="modal-table-col-keterangan">@transaksi2.Keterangan</td>
                     <td class="modal-table-col-qty">@transaksi2.Qty.ToString("N")</td>
-                    <td class="modal-table-col-cost">@transaksi2.Cost.ToString("N")</td>
+                    <td class="modal-table-col-cost">
+                        @transaksi2.Cost.ToString("N")
+                        @if (transaksi2.Kode == "81" && transaksi2.IcTransDId.HasValue && transaksi2.Qty != 0)
+                        {
+                            <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => BeginAdjustmentCorrection(transaksi2)">@(transaksi2.Cost == 0 ? "Isi nilai" : "Ubah nilai")</button>
+                        }
+                        @if (transaksi2.Dokumen != null)
+                        {
+                            <div class="text-danger"><small>Rata-rata sebelum: @(transaksi2.HargaRataSebelum.HasValue ? transaksi2.HargaRataSebelum.Value.ToString("N4") : "tidak tersedia")</small></div>
+                            @if (transaksi2.UrutanTanggalTidakPasti)
+                            {
+                                <small class="text-warning">Urutan tanggal ini belum pasti</small>
+                            }
+                        }
+                    </td>
                     <td class="modal-table-col-balance">@transaksi2.Jumlah.ToString("N")</td>
                     <td class="modal-table-col-total">@transaksi2.CostJumlah.ToString("N")</td>
                     @* <td class="modal-table-col-action">
@@ -151,8 +171,9 @@
                 Cost master adalah nilai terkini, bukan nilai pada tanggal akhir periode; transaksi setelah tanggal akhir
                 dapat menyebabkan perbedaan. Periksa periode dan riwayat sebelum menyimpulkan bahwa data salah.
                 Item dengan adjustment harga nol pada seluruh riwayat juga ditampilkan meskipun tidak ada selisih Cost.
-                Simulasi menggunakan saldo awal dan mutasi tercatat sebelum tanggal adjustment, bukan Cost master saat ini.
-                Retur pembelian dihitung sebagai pengurang Cost. Simulasi hanya perkiraan dan tidak memperhitungkan
+                Simulasi menggunakan saldo awal dan nilai mutasi yang tercatat, bukan Cost master saat ini.
+                Usulan adjustment sebelumnya yang memenuhi syarat diteruskan ke simulasi berikutnya; nilai mutasi lain
+                tetap memakai nilai tersimpan seperti pada kartu stok. Simulasi hanya perkiraan dan tidak memperhitungkan
                 perubahan harga pokok transaksi setelah adjustment. Hasil ini hanya untuk ditinjau;
                 tidak ada stok atau adjustment yang diubah.
             </div>
@@ -248,8 +269,9 @@
                                                 Qty adjustment: @adjustment.Qty.ToString("N4"); Jumlah tersimpan: @adjustment.Jumlah.ToString("N4")<br />
                                                 @if (adjustment.HargaSimulasi.HasValue && adjustment.JumlahSimulasi.HasValue)
                                                 {
-                                                    <span>Saldo sebelum tanggal: Qty @adjustment.QtySebelumnya.Value.ToString("N4"), Cost @adjustment.CostSebelumnya.Value.ToString("N4")</span><br />
+                                                    <span>Saldo simulasi sebelum adjustment: Qty @adjustment.QtySebelumnya.Value.ToString("N4"), Cost @adjustment.CostSebelumnya.Value.ToString("N4")</span><br />
                                                     <span>Harga simulasi: @adjustment.HargaSimulasi.Value.ToString("N4"); nilai simulasi: @adjustment.JumlahSimulasi.Value.ToString("N4")</span><br />
+                                                    <span>Saldo simulasi sesudah: Qty @((adjustment.QtySebelumnya.Value + adjustment.Qty).ToString("N4")), Cost @((adjustment.CostSebelumnya.Value + adjustment.JumlahSimulasi.Value).ToString("N4"))</span><br />
                                                     <span>Perubahan nilai baris: @((adjustment.JumlahSimulasi.Value - adjustment.Jumlah).ToString("N4"))</span>
                                                 }
                                                 else
@@ -309,6 +331,59 @@
 
 }
 
+@if (_correctionRow != null)
+{
+    <div class="modal fade show modal-shell" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="correction-title" style="display:block; z-index: 1060">
+        <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content">
+                <div class="modal-header modal-header-shell modal-header-success">
+                    <h5 id="correction-title" class="modal-title">Ubah nilai adjustment</h5>
+                    <button type="button" class="btn-close modal-close-button" disabled="@_isSavingCorrection" aria-label="Tutup" @onclick="CancelAdjustmentCorrection"></button>
+                </div>
+                <div class="modal-body modal-body-shell">
+                    <p><strong>@_correctionRow.Dokumen — @_correctionRow.ItemCode</strong><br />Tanggal: @_correctionRow.Tanggal.ToString("dd/MM/yyyy")<br />Qty: @_correctionRow.Qty.ToString("N4")</p>
+                    <p>Harga tersimpan: @_correctionRow.HrgCost.ToString("N4") per pcs<br />Jumlah tersimpan: @_correctionRow.Cost.ToString("N4")</p>
+                    <p class="text-danger">Rata-rata sebelum: @(_correctionRow.HargaRataSebelum.HasValue ? _correctionRow.HargaRataSebelum.Value.ToString("N4") : "tidak tersedia") per pcs</p>
+                    @if (_correctionRow.UrutanTanggalTidakPasti)
+                    {
+                        <div class="alert alert-warning">Ada mutasi lain pada tanggal yang sama. Urutan sebenarnya tidak diketahui; rata-rata di atas mengikuti urutan tampilan dan tidak dapat dipakai otomatis.</div>
+                    }
+                    <EditForm Model="@_correctionRow">
+                        <label for="adjustment-amount" class="form-label">Jumlah nilai adjustment (bertanda sesuai Qty)</label>
+                        <InputNumber id="adjustment-amount" class="form-control" @bind-Value="_correctionAmount" disabled="@(_isSavingCorrection || _confirmCorrection)" />
+                    </EditForm>
+                    <button type="button" class="btn btn-outline-primary btn-sm mt-2" disabled="@(_isSavingCorrection || _confirmCorrection || !_correctionRow.HargaRataSebelum.HasValue || _correctionRow.HargaRataSebelum.Value <= 0 || _correctionRow.UrutanTanggalTidakPasti)" @onclick="UseAverageForCorrection">Gunakan rata-rata sebelum</button>
+                    <small class="d-block text-muted">Rata-rata dihitung dari nilai kartu yang tercatat, termasuk adjustment sebelumnya yang mungkin belum bernilai; ini bukan jaminan harga sebenarnya.</small>
+                    <div class="alert alert-warning mt-3">Hanya harga dan jumlah detail adjustment yang berubah. Qty, Cost master, HPP transaksi berikutnya, dan jurnal tidak berubah. Kartu dan master dapat berbeda. Proses Stock juga dapat mengubah HPP penjualan; jangan jalankan tanpa pemeriksaan.</div>
+                    @if (!string.IsNullOrEmpty(_correctionError))
+                    {
+                        <div class="alert alert-danger" role="alert">@_correctionError</div>
+                    }
+                    @if (_confirmCorrection)
+                    {
+                        <div class="alert alert-warning">Konfirmasi @_correctionRow.Dokumen: harga @_correctionRow.HrgCost.ToString("N4") menjadi @_correctionPrice.ToString("N4") per pcs; jumlah @_correctionRow.Cost.ToString("N4") menjadi @_confirmedAmount.ToString("N4") (selisih @((_confirmedAmount - _correctionRow.Cost).ToString("N4"))).</div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" disabled="@_isSavingCorrection" @onclick="CancelAdjustmentCorrection">Batal</button>
+                    @if (!_confirmCorrection)
+                    {
+                        <button type="button" class="btn btn-primary" @onclick="ReviewAdjustmentCorrection">Periksa</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-outline-secondary" disabled="@_isSavingCorrection" @onclick="EditAdjustmentCorrection">Ubah nilai</button>
+                        <button type="button" class="btn btn-primary" disabled="@_isSavingCorrection" @onclick="SaveAdjustmentCorrection">
+                            @if (_isSavingCorrection) { <span class="spinner-border spinner-border-sm" aria-hidden="true"></span> }
+                            Konfirmasi dan simpan
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
 
     private List<IcStockCardView> TransDetail = new();
@@ -325,6 +400,16 @@
     private Dictionary<string, List<IcStockCardView>> _detailCache = new();
     private string _loadingItemCode = null;
     private bool _isLoadingDetail = false;
+    private IcStockCardView _correctionRow;
+    private decimal? _correctionAmount;
+    private decimal _correctionPrice;
+    private decimal _confirmedAmount;
+    private bool _confirmCorrection;
+    private bool _isSavingCorrection;
+    private string _correctionError;
+    private string _correctionSuccess;
+    private DateTime _detailStart;
+    private DateTime _detailEnd;
 
     private string nCount { get; set; }
     private string nOngkir { get; set; }
@@ -367,6 +452,114 @@
         DetailOpen2 = false;
         DetailOpen3 = false;
         _shouldRender = true;
+    }
+
+    private void BeginAdjustmentCorrection(IcStockCardView row)
+    {
+        _correctionRow = row;
+        _correctionAmount = row.Cost == 0 ? null : row.Cost;
+        _correctionError = null;
+        _correctionSuccess = null;
+        _confirmCorrection = false;
+        _shouldRender = true;
+    }
+
+    private void CancelAdjustmentCorrection()
+    {
+        _correctionRow = null;
+        _confirmCorrection = false;
+        _shouldRender = true;
+    }
+
+    private void UseAverageForCorrection()
+    {
+        try
+        {
+            _correctionAmount = decimal.Round(_correctionRow.Qty * _correctionRow.HargaRataSebelum.Value, 4, MidpointRounding.AwayFromZero);
+            _correctionError = null;
+        }
+        catch (OverflowException)
+        {
+            _correctionError = "Nilai adjustment terlalu besar.";
+        }
+        _shouldRender = true;
+    }
+
+    private void EditAdjustmentCorrection()
+    {
+        _confirmCorrection = false;
+        _shouldRender = true;
+    }
+
+    private void ReviewAdjustmentCorrection()
+    {
+        const decimal maxValue = 99999999999999.9999m;
+        _correctionError = null;
+        if (!_correctionAmount.HasValue || _correctionAmount == 0 || Math.Sign(_correctionAmount.Value) != Math.Sign(_correctionRow.Qty) ||
+            _correctionAmount > maxValue || _correctionAmount < -maxValue || decimal.Round(_correctionAmount.Value, 4) != _correctionAmount)
+        {
+            _correctionError = "Isi jumlah bukan nol dengan tanda sesuai Qty dan maksimal empat angka desimal.";
+            return;
+        }
+        try
+        {
+            _correctionPrice = decimal.Round(_correctionAmount.Value / _correctionRow.Qty, 4, MidpointRounding.AwayFromZero);
+        }
+        catch (OverflowException)
+        {
+            _correctionError = "Harga per pcs terlalu besar.";
+            return;
+        }
+        if (_correctionPrice <= 0 || _correctionPrice > maxValue)
+        {
+            _correctionError = "Harga per pcs di luar batas atau dibulatkan menjadi nol.";
+            return;
+        }
+        _confirmedAmount = _correctionAmount.Value;
+        _confirmCorrection = true;
+        _shouldRender = true;
+    }
+
+    private async Task SaveAdjustmentCorrection()
+    {
+        if (_isSavingCorrection || !_confirmCorrection || _correctionRow == null) return;
+        _isSavingCorrection = true;
+        _correctionError = null;
+        _shouldRender = true;
+        await Task.Yield();
+        try
+        {
+            var row = _correctionRow;
+            await adjustmentCorrection.SaveAsync(row.IcTransDId.Value, row.Dokumen, row.ItemCode, row.Tanggal, row.Qty, row.HrgCost, row.Cost, _correctionPrice, _confirmedAmount);
+            _detailCache.Clear();
+            _correctionRow = null;
+            _confirmCorrection = false;
+            _correctionSuccess = $"Detail {row.Dokumen} berhasil disimpan. Master, HPP berikutnya dan jurnal tidak berubah.";
+            try
+            {
+                TransDetail = await Task.Run(() => services.CetakMutasi(_detailStart, _detailEnd, row.ItemCode));
+                _detailCache[$"{row.ItemCode}|{_detailStart:yyyy-MM-dd}|{_detailEnd:yyyy-MM-dd}"] = TransDetail;
+            }
+            catch (Exception)
+            {
+                DetailOpen = false;
+                _correctionSuccess += " Kartu gagal dimuat ulang; buka kembali kartu stok.";
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            _correctionError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Gagal menyimpan koreksi adjustment: {ex}");
+            _correctionError = "Penyimpanan gagal. Periksa kembali kartu stok sebelum mencoba lagi.";
+        }
+        finally
+        {
+            _isSavingCorrection = false;
+            _shouldRender = true;
+        }
     }
 
     private async Task CheckStockCost()
@@ -418,6 +611,9 @@
 
     private async Task OpenDetail(IcItem xKdBank)
     {
+        _detailStart = Tanggal1.Date;
+        _detailEnd = Tanggal2.Date;
+        _correctionSuccess = null;
         var cacheKey = BuildDetailCacheKey(xKdBank.ItemCode);
 
         if (_detailCache.TryGetValue(cacheKey, out var cachedDetail))
