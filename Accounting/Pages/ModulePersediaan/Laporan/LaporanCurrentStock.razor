@@ -10,6 +10,7 @@
 @using Microsoft.AspNetCore.Components.QuickGrid
 @using ClosedXML.Excel
 @using Microsoft.AspNetCore.Components.Web
+@implements IDisposable
 
 @inject IInventoryServices serviceIC
 @inject IOrderSalesServices serviceOrdJual
@@ -49,7 +50,7 @@ else
         <div class="dontprint stock-search">
             <label for="stock-search" class="form-label fw-bold">Cari Item</label>
             <div class="input-group">
-                <input id="stock-search" type="text" class="form-control" placeholder="Kode, nama item, atau search tags" value="@_searchText" @oninput="OnSearchTextChanged" />
+                <input id="stock-search" type="text" class="form-control" placeholder="Kode, nama item, atau search tags" @bind-value="_searchText" @bind-value:event="oninput" @bind-value:after="OnSearchTextChanged" />
                 <button class="btn btn-outline-secondary" type="button" title="Hapus pencarian" aria-label="Hapus pencarian" @onclick="ClearSearch">&times;</button>
             </div>
             <div class="row g-2 mt-1">
@@ -327,6 +328,8 @@ else
     private bool _shouldRender = true;
     private bool _isLoadingReport = true;
     private string _searchText = "";
+    private CancellationTokenSource _searchDebounce;
+    private bool _disposed;
     private string _orderFilter = "";
     private string _qtyFilter = "";
     private List<IcStockCardView> _allStock = new List<IcStockCardView>();
@@ -395,26 +398,46 @@ else
         _shouldRender = true;
     }
 
-    private void OnSearchTextChanged(ChangeEventArgs e)
+    private async Task OnSearchTextChanged()
     {
-        _searchText = e.Value?.ToString() ?? "";
-        ApplySearch();
+        _searchDebounce?.Cancel();
+        var debounce = new CancellationTokenSource();
+        _searchDebounce = debounce;
+        _shouldRender = false;
+        try
+        {
+            await Task.Delay(300, debounce.Token);
+            if (!_disposed && !debounce.IsCancellationRequested)
+                ApplySearch();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_searchDebounce, debounce))
+                _searchDebounce = null;
+            debounce.Dispose();
+        }
     }
 
     private void ClearSearch()
     {
+        _searchDebounce?.Cancel();
         _searchText = string.Empty;
         ApplySearch();
     }
 
     private void OnOrderFilterChanged(ChangeEventArgs e)
     {
+        _searchDebounce?.Cancel();
         _orderFilter = e.Value?.ToString() ?? "";
         ApplySearch();
     }
 
     private void OnQtyFilterChanged(ChangeEventArgs e)
     {
+        _searchDebounce?.Cancel();
         _qtyFilter = e.Value?.ToString() ?? "";
         ApplySearch();
     }
@@ -454,6 +477,12 @@ else
         _shouldRender = true;
         StateHasChanged();
         _shouldRender = false;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _searchDebounce?.Cancel();
     }
 
     /// <summary>
